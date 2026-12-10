@@ -27,7 +27,10 @@ vdisplay_start() {
     pid=$!
     for _ in $(seq 1 50); do
       vdisplay_up "$n" "$pid" && { echo "$pid" > "$dir/xvfb.pid"; echo ":$n" > "$dir/display"
-                                   export DISPLAY=":$n"; return 0; }
+                                   export DISPLAY=":$n" SDL_VIDEO_DRIVER=x11 SDL_VIDEODRIVER=x11
+                                   # In a Wayland session SDL prefers Wayland and the
+                                   # client would open on the desktop, ignoring DISPLAY.
+                                   unset WAYLAND_DISPLAY; return 0; }
       kill -0 "$pid" 2>/dev/null || break
       sleep 0.1
     done
