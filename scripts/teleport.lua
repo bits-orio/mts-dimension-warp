@@ -188,21 +188,41 @@ local function respawn_in_factory(event)
 end
 
 
+--- Where on the platform a member stands as they log out. The base may warp or
+--- dock before they are back, and the world they stood on is gone then; the
+--- platform keeps its layout, so the same spot on it is still theirs.
+local function remember_logout_spot(event)
+    local player = game.players[event.player_index]
+    local force_name = dw.effective_force(player)
+    if not (force_name and dw.has_warp_ctx(force_name)) then return end
+    local ctx = dw.warp_ctx(force_name)
+    local world = ctx.warp.current.surface
+    local position = player.physical_position
+    local on_platform = world and world.valid and player.physical_surface_index == world.index
+        and math2d.bounding_box.contains_point(dw.platforms.travel_area(ctx), position)
+    ctx.logout_spots = ctx.logout_spots or {}
+    ctx.logout_spots[player.index] = on_platform and {x = position.x, y = position.y} or nil
+end
+
 --- A member who connects anywhere but one of their team's own surfaces goes to
---- the current warp surface. On the platform, a floor or the dock they stay
---- where they logged out: upstream checked dw.safe_surfaces, which is keyed by
---- bare planet names (produstia...) that MDW's per-team surface names never
---- match, so every reconnect sent the member to the middle of the platform.
+--- the current warp surface: to the spot on the platform where they logged out,
+--- or to its middle if they were not on it. So does one whose body stayed on a
+--- world that is held while the base is docked: nothing moves there, and the
+--- base is where the team is. On the platform, a floor or the
+--- dock they stay where they logged out: upstream checked dw.safe_surfaces,
+--- which is keyed by bare planet names (produstia...) that MDW's per-team
+--- surface names never match, so every reconnect sent the member to the middle
+--- of the platform.
 local function teleport_safely_player_on_event(event)
     local player = game.players[event.player_index]
-
-    if dw.has_warp_ctx(player.force.name) then
-        local ctx = dw.warp_ctx(player.force.name)
-        if ctx.nauvis_lab_exploded and ctx.warp.current.surface then
-            if dw.surface_owner(player.physical_surface.index) ~= player.force.name then
-                safe_teleport(player, ctx.warp.current.surface, {0, 0}, true)
-            end
-        end
+    if not dw.has_warp_ctx(player.force.name) then return end
+    local ctx = dw.warp_ctx(player.force.name)
+    local spot = ctx.logout_spots and ctx.logout_spots[player.index]
+    if spot then ctx.logout_spots[player.index] = nil end
+    if not (ctx.nauvis_lab_exploded and ctx.warp.current.surface) then return end
+    local here = player.physical_surface.index
+    if dw.surface_owner(here) ~= player.force.name or dw.world_hold.is_world(ctx, here) then
+        safe_teleport(player, ctx.warp.current.surface, spot or {0, 0}, true)
     end
 end
 
@@ -212,4 +232,5 @@ dw.register_event(defines.events.on_player_died, dead_on_previous_surface)
 dw.register_event(defines.events.on_player_respawned, respawn_in_factory)
 dw.register_event(defines.events.on_player_created, teleport_safely_player_on_event)
 dw.register_event(defines.events.on_player_joined_game, teleport_safely_player_on_event)
+dw.register_event(defines.events.on_pre_player_left_game, remember_logout_spot)
 dw.register_event('on_nth_tick_6', check_player_teleport)

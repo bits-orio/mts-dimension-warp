@@ -19,6 +19,7 @@ local function calculate_manual_warp_time(ctx)
 
     return math.min(max_time, math.floor(base_time + warp_zone ^ 1.35))
 end
+dw.warp.manual_warp_time = calculate_manual_warp_time
 
 local function get_allowed_planet(force_name, ctx)
     local force = game.forces[force_name]
@@ -92,6 +93,19 @@ local function select_destination(force_name, ctx)
     return chosen
 end
 
+-- Would a warp fired now leave the team where it is? True for a team standing on
+-- Nauvis whose destination can only be Nauvis: it picked its own Nauvis, or has
+-- nothing else unlocked (the two fixed answers of select_destination). This asks
+-- without using anything up; select_destination spends the test override and a
+-- random number.
+local function parked_on_nauvis(force_name, ctx)
+    if utils.base_planet(ctx.warp.current.planet) ~= "nauvis" then return false end
+    if ctx.warp.test_destination then return utils.base_planet(ctx.warp.test_destination) == "nauvis" end
+    if utils.base_planet(ctx.warp.preferred_destination or "") == "nauvis" then return true end
+    return get_allowed_planet(force_name, ctx) == 0
+end
+dw.warp.parked_on_nauvis = parked_on_nauvis
+
 local function prepare_warp_to_next_surface(force_name, ctx, target)
     dw.diag("prepare_warp[%s]: ENTER status=%s target=%s from=%s",
         force_name, tostring(ctx.warp.status), tostring(target), dw.diag_surface(ctx.warp.current.surface))
@@ -130,6 +144,7 @@ local function reset_timer_vote(ctx)
     ctx.timer.warp = ctx.timer.base
     ctx.timer.manual_warp = calculate_manual_warp_time(ctx)
     ctx.warp.time = game.tick
+    dw.forced_attack.restart(ctx)   -- the forced attacks keep time with the stay on a world
 
     -- reset warp votes
     ctx.votes.count = 0
@@ -147,17 +162,30 @@ end
 local DOCK_FORCED_WARP_SECONDS = 20   -- resume -> forced warp-out window
 local DOCK_IMMINENT_SECONDS    = 6    -- "warp imminent" ping, at this many seconds left
 
--- Is ANY member of this team online right now? Reads the mts-v1 liveness query.
--- ctx.warp.test_offline is a one-shot override (set by /mdw-offlinewarp) so the
--- depart-to-dock path is exercisable by a single connected admin.
+-- Is ANY member of this team online right now? Reads the mts-v1 liveness query,
+-- which counts a member who is spectating another team.
+local function team_online(force_name)
+    local ok, online = pcall(remote.call, 'mts-v1', 'is_team_online', force_name)
+    if not ok then return true end                -- fail-safe: API missing -> warp normally
+    return online and true or false
+end
+dw.warp.team_online = team_online
+
+-- The same question when a warp fires. ctx.warp.test_offline is a one-shot
+-- override (set by /mdw-offlinewarp) so the depart-to-dock path is exercisable
+-- by a single connected admin.
 local function team_is_online(force_name, ctx)
     if ctx.warp.test_offline then
         ctx.warp.test_offline = nil               -- one-shot
         return false
     end
-    local ok, online = pcall(remote.call, 'mts-v1', 'is_team_online', force_name)
-    if not ok then return true end                -- fail-safe: API missing -> warp normally
-    return online and true or false
+    return team_online(force_name)
+end
+
+-- A team that picked its own Nauvis as destination while standing on Nauvis
+-- does not warp at all.
+local function stays_on_nauvis(target, ctx)
+    return utils.base_planet(target) == "nauvis" and utils.base_planet(ctx.warp.current.planet) == "nauvis"
 end
 
 -- Stow the mobile gate and recall both harvesters before the base leaves its
@@ -173,11 +201,16 @@ local function pack_deployables(force_name, ctx)
     dw.platforms.recall_harvester(force_name, ctx, "right")
 end
 
--- Park the platform on its on-demand safe dock surface instead of warping to a
--- hostile, undefended world (ADR-0006). Mirrors prepare_warp_to_next_surface,
--- but creates a dock surface, freezes the team via MTS pause, and DEFERS the
--- real destination (ctx.warp.pending_destination) until the team resumes.
-local function depart_to_dock(force_name, ctx, target)
+-- Park the platform on its on-demand safe dock surface (ADR-0006). Mirrors
+-- prepare_warp_to_next_surface, but creates a dock surface and freezes the team
+-- via MTS pause. reason is why it docks, for the dock window, and decides what
+-- the dock is:
+--   "timer" (the warp timer ran out with nobody online) or nil: a warp that
+--       waits. The old world is retired and the real destination is DEFERRED
+--       (ctx.warp.pending_destination) until the team resumes.
+--   "offline" (the team's offline rule): a pause. The old world is held
+--       (scripts/world_hold.lua) and resuming lands the base back on it.
+local function depart_to_dock(force_name, ctx, target, reason)
     dw.diag("depart_to_dock[%s]: ENTER deferred_target=%s from=%s",
         force_name, tostring(target), dw.diag_surface(ctx.warp.current.surface))
     if ctx.warp.status ~= defines.warp.awaiting then return end
@@ -200,9 +233,10 @@ local function depart_to_dock(force_name, ctx, target)
         return
     end
 
+    if reason == "offline" then dw.world_hold.keep(ctx) end   -- before the clone: nobody is left behind on a held world
     ctx.warp.status = defines.warp.warping
     dw.teleport_platform(force_name, ctx)            -- clone the base: old world -> dock
-    dw.update_surfaces_properties(force_name, ctx)   -- retire the old world (resets status to awaiting)
+    dw.update_surfaces_properties(force_name, ctx)   -- retire the old world unless held (resets status to awaiting)
     dw.update_warp_platform_size(force_name, ctx)    -- re-lay platform tiles on the dock
 
     -- #4: relink the warp-SIDE gate/stair handles invalidated by the dock clone
@@ -211,17 +245,34 @@ local function depart_to_dock(force_name, ctx, target)
     -- and you can't walk your floors while docked. Every other Arrive path runs
     -- this; depart_to_dock omitted it. Before pause_team, so it acts on a live base.
     dw.platform_force_update_entities(force_name, ctx)
+    -- The base stands on the dock and is linked up: hold the world it left.
+    -- Before the pause, which would otherwise record the originals removed here.
+    dw.world_hold.begin(force_name, ctx)
 
     ctx.warp.docked = true
     ctx.warp.resume_chosen = false
     ctx.timer.dock = nil
     ctx.warp.status = defines.warp.docked
     remote.call('mts-v1', 'pause_team', force_name)  -- freeze the parked base
+    -- The pause cuts power only. Enemies that rode in, fuel burners and the
+    -- spoil clock are dock_freeze's.
+    local stowaways = dw.dock_freeze.apply(force_name, ctx)
+    dw.offline.note_docked(ctx, reason, stowaways)
 
-    dw.diag("depart_to_dock[%s]: DOCKED on %s (deferred target=%s) -- team paused",
-        force_name, dw.diag_surface(ctx.warp.current.surface), tostring(target))
+    dw.diag("depart_to_dock[%s]: DOCKED on %s (deferred target=%s reason=%s held=%s) -- team paused, %d enemies left behind",
+        force_name, dw.diag_surface(ctx.warp.current.surface), tostring(target), tostring(reason),
+        tostring(dw.world_hold.world(ctx) ~= nil), stowaways)
 end
 dw.warp.depart_to_dock = depart_to_dock
+
+-- The offline rule's departure (scripts/offline_dock.lua): the whole team has
+-- been offline long enough, so the base docks now instead of waiting for its
+-- warp timer. This is a pause: no destination is picked, because the base
+-- comes back to the world it leaves.
+function dw.warp.dock_offline(force_name, ctx)
+    dw.diag("dock_offline[%s]: team offline -> DEPART TO DOCK, world held", force_name)
+    depart_to_dock(force_name, ctx, nil, "offline")
+end
 
 -- Relink the warp-SIDE stair/gate handles after an Arrive: the platform clone
 -- gives those entities new unit_numbers, so the dimension<->surface stairs and
@@ -255,6 +306,32 @@ local function play_team_sound(force_name, sound)
             p.play_sound(sound)
         end
     end
+end
+
+-- The grace of a team that has NOT armed its warp clock (never researched
+-- warp-generator-1), so that it cannot farm the home planet forever. The team is
+-- told as the end comes near. When the grace runs out the warp clock starts by
+-- itself, a full interval before its first warp, and warp_timer's active
+-- branch owns warping from then on.
+local GRACE_WARNINGS = {[300] = true, [60] = true}   -- seconds left
+
+local function count_grace(force_name, ctx)
+    local force = game.forces[force_name]
+    if ctx.timer.evict > 0 then ctx.timer.evict = ctx.timer.evict - 1 end
+    if GRACE_WARNINGS[ctx.timer.evict] and force and force.valid then
+        force.print({"dw-messages.grace-ending", dw.offline.clock(ctx.timer.evict), dw.offline.clock(ctx.timer.base)})
+    end
+    if ctx.timer.evict > 0 then return end
+    ctx.timer.active = true
+    ctx.timer.evict = nil
+    ctx.timer.warp = ctx.timer.base
+    ctx.timer.manual_warp = ctx.timer.manual_warp or calculate_manual_warp_time(ctx)
+    if force and force.valid then
+        force.print({"dw-messages.dimension-destabilized", dw.offline.clock(ctx.timer.base)})
+        dw.offline.announce_rule(force, ctx)   -- the clock is armed: the offline rule matters from now on
+    end
+    dw.gui.update_manual_warp_button()
+    dw.diag("warp_timer[%s]: grace over -> warp clock started (%ds to the first warp)", force_name, ctx.timer.base)
 end
 
 local function warp_timer(force_name, ctx)
@@ -315,7 +392,7 @@ local function warp_timer(force_name, ctx)
                 tostring(manual), ctx.votes.count, ctx.votes.min_vote)
 
             local target = select_destination(force_name, ctx)
-            if utils.base_planet(target) == "nauvis" and utils.base_planet(ctx.warp.current.planet) == "nauvis" then
+            if stays_on_nauvis(target, ctx) then
                 dw.diag("warp_timer[%s]: STAY on nauvis (target=nauvis, already on nauvis)", force_name)
                 game.forces[force_name].print({"dw-messages.stay-on-nauvis"})
                 reset_timer_vote(ctx)
@@ -325,7 +402,7 @@ local function warp_timer(force_name, ctx)
                 -- base on a hostile, undefended world (ADR-0006). The real
                 -- destination is deferred to ctx.warp.pending_destination.
                 dw.diag("warp_timer[%s]: nobody online -> DEPART TO DOCK (deferred=%s)", force_name, tostring(target))
-                depart_to_dock(force_name, ctx, target)
+                depart_to_dock(force_name, ctx, target, "timer")
             else
                 -- return the warp gate and the harvesters BEFORE prepare_warp
                 -- retires the old warp surface they sit on
@@ -356,24 +433,7 @@ local function warp_timer(force_name, ctx)
             end
         end
     elseif ctx.timer.evict then
-        -- Eviction backstop (lever 2): a team that has NOT armed its warp clock
-        -- (never researched warp-generator-1) still gets force-warped after the
-        -- long grace, so it cannot farm the home planet forever. When the grace
-        -- expires we engage the clock (active=true) and set warp=0, so the active
-        -- branch above fires the warp next tick and owns warping from then on.
-        if ctx.timer.evict > 0 then
-            ctx.timer.evict = ctx.timer.evict - 1
-        end
-        if ctx.timer.evict <= 0 then
-            local force = game.forces[force_name]
-            ctx.timer.active = true
-            ctx.timer.evict = nil
-            ctx.timer.warp = 0
-            ctx.timer.manual_warp = ctx.timer.manual_warp or calculate_manual_warp_time(ctx)
-            if force and force.valid then force.print({"dw-messages.dimension-destabilized"}) end
-            dw.gui.update_manual_warp_button()
-            dw.diag("warp_timer[%s]: eviction grace expired -> warp clock engaged (forced warp)", force_name)
-        end
+        count_grace(force_name, ctx)
     end
 
     --- each seconds, we update the GUI
@@ -396,14 +456,16 @@ function dw.refreeze_dock(force_name, ctx)
     -- `not resume_chosen` self-heal below also covers this on the next tick).
     local ok, paused = pcall(remote.call, 'mts-v1', 'is_team_paused', force_name)
     if ok and not paused then pcall(remote.call, 'mts-v1', 'pause_team', force_name) end
+    dw.dock_freeze.apply(force_name, ctx)
 end
 
 -- P2 dock resume countdown. Drives a DOCKED team (warp_timer skips them). Idle
 -- until a member chooses resume (ctx.warp.resume_chosen -- set by the GUI button
--- or /mdw-resume); then it thaws power instantly (unpause_team), waits the ~60s
--- airlock window (with an "imminent" ping at ~30s), and forces the deferred warp
--- out to ctx.warp.pending_destination -- the real Arrive, which advances the warp
--- number and retires the dock.
+-- or /mdw-resume); then it thaws power instantly (unpause_team), waits the
+-- airlock window (with an "imminent" ping near its end), and moves the base out
+-- of the dock: back onto its held world (a dock under the offline rule), or on
+-- to ctx.warp.pending_destination (a dock that stands for a warp). Either way
+-- the dock is retired.
 -- MTS keeps a team frozen until every holder of its pause lets go, so an admin's
 -- /mts-pause outlives MDW's resume. A frozen base must never be warped out: MTS's
 -- restore data (accumulator charge, pole wires) is keyed by entity and would not
@@ -419,6 +481,110 @@ local function held_by_another_pause(force_name, ctx, force)
         ctx.warp.hold_notified = true
     end
     return true
+end
+
+-- A member has chosen Resume: power returns at once, the team's online members
+-- are gathered on the dock, and the countdown out of it starts.
+local function begin_resume(force_name, ctx, force)
+    remote.call('mts-v1', 'unpause_team', force_name)
+    if held_by_another_pause(force_name, ctx, force) then return end
+    dw.dock_freeze.lift(force_name, ctx)   -- burners and the spoil clock run again
+    local dock = ctx.warp.current and ctx.warp.current.surface
+    if dock and dock.valid then
+        -- A member who reconnected elsewhere (e.g. the landing pen) would be left
+        -- behind when the base leaves. Spectator-aware: a member spectating
+        -- another team is on the 'spectator' force; dw.effective_force gives
+        -- their real team.
+        for _, p in pairs(game.connected_players) do
+            if p.valid and dw.effective_force(p) == force_name
+                and (not p.character or p.character.surface ~= dock) then
+                dw.safe_teleport(p, dock, {0, 0}, true)
+            end
+        end
+        -- Thaw from stasis: dock_wake.lua darkens the cold "frozen" evening sky to
+        -- the black default night and fades the cold wash, over the resume window.
+        dw.start_dock_wake(force_name, ctx, dock, game.tick)
+    else
+        dw.diag("dock_timer[%s]: RESUME but dock surface invalid -- no thaw", force_name)
+    end
+    ctx.timer.dock = DOCK_FORCED_WARP_SECONDS
+    if force and force.valid then
+        if dw.world_hold.world(ctx) then
+            force.print({"dw-messages.dock-resume-landing", DOCK_FORCED_WARP_SECONDS,
+                dw.world_hold.name(ctx), dw.offline.clock(ctx.timer.warp or 0)})
+        else
+            force.print({"dw-messages.dock-resume-print", DOCK_FORCED_WARP_SECONDS})
+        end
+    end
+    dw.diag("dock_timer[%s]: RESUME -> thawed (unpause), countdown=%ds", force_name, DOCK_FORCED_WARP_SECONDS)
+end
+
+-- Out of a dock whose world waits (scripts/world_hold.lua): the base lands back
+-- on the world it left. Nothing of a warp happens: the warp number, the warp
+-- timer, the votes, evolution and the pollution pressure stay as they were.
+local function land_on_held_world(force_name, ctx)
+    local held, world = ctx.warp.held, dw.world_hold.world(ctx)
+    if not world then return false end
+    dw.world_hold.finish(force_name, ctx, held)
+    ctx.warp.previous = ctx.warp.current   -- the dock: retired once the base is off it
+    ctx.warp.current = world
+    ctx.warp.held = nil
+    ctx.warp.status = defines.warp.warping
+    dw.teleport_platform(force_name, ctx, true)
+    dw.update_surfaces_properties(force_name, ctx)
+    return true
+end
+
+-- Out of a dock that stands for a warp: on to the deferred destination, the
+-- real Arrive, which advances the warp number. A dock whose held world is gone
+-- (it should never be) leaves this way too, to a destination picked now.
+local function warp_out_of_dock(force_name, ctx)
+    local target = ctx.warp.pending_destination or select_destination(force_name, ctx)
+    dw.diag("dock_timer[%s]: FORCED WARP out of dock -> %s", force_name, tostring(target))
+    if not prepare_warp_to_next_surface(force_name, ctx, target) then return false end
+    reset_timer_vote(ctx)
+    dw.set_warp_evolution_factor(force_name, ctx)
+    ctx.pollution = 1
+    return true
+end
+
+-- The countdown is over: the base leaves the dock, back to its held world or on
+-- to the next one. The dock state is kept until the move has CONFIRMED:
+-- create_team_surface can fail transiently, and tearing down first would
+-- strand the team unpaused on a leaked dock with its destination lost.
+local function leave_dock(force_name, ctx, force)
+    ctx.warp.status = defines.warp.awaiting   -- prepare_warp runs from this state only
+    -- anything deployed on the dock while resuming stands on the surface the
+    -- move retires, as on any other departure
+    pack_deployables(force_name, ctx)
+    local world_name = dw.world_hold.name(ctx)
+    local landed = land_on_held_world(force_name, ctx)
+    if not landed and not warp_out_of_dock(force_name, ctx) then
+        dw.diag("dock_timer[%s]: warp-out FAILED -> stay docked, retry in 5s", force_name)
+        ctx.warp.status = defines.warp.docked
+        ctx.timer.dock = 5
+        return
+    end
+    -- The dock became 'previous' and was retired.
+    ctx.warp.docked = false
+    ctx.warp.resume_chosen = false
+    ctx.warp.pending_destination = nil
+    ctx.warp.dock_surface_name = nil
+    ctx.warp.dock_surface_index = nil
+    ctx.warp.held = nil
+    ctx.timer.dock = nil
+    dw.cancel_dock_wake(force_name)   -- dock retired; drop any wake state
+    dw.offline.forget(ctx)            -- the "while you were away" record ends with the dock
+
+    play_team_sound(force_name, {path = "dw-warpdrive"})
+    dw.gui.update_manual_warp_button()
+    -- Same re-init as the online warp: re-tile the platform and relink the
+    -- warp-side stairs/gate so aux infra survives the dock exit.
+    dw.update_warp_platform_size(force_name, ctx)
+    post_arrive_reinit(force_name, ctx)
+    if landed and force and force.valid then
+        force.print({"dw-messages.dock-landed", world_name, dw.offline.clock(ctx.timer.warp or 0)})
+    end
 end
 
 local function dock_timer(force_name, ctx)
@@ -441,7 +607,7 @@ local function dock_timer(force_name, ctx)
 
     -- Re-dock guard (#3c): resume is in progress but every member has now left
     -- (disconnected, or warped away as a spectator that then left). Re-FREEZE the
-    -- SAME dock rather than warping an empty base out or leaving it powered. A
+    -- SAME dock rather than moving an empty base out or leaving it powered. A
     -- returning member gets the resume prompt again. Spectator-aware: is_team_online
     -- counts a member spectating another team, so this won't fire spuriously.
     local ok_online, online = pcall(remote.call, 'mts-v1', 'is_team_online', force_name)
@@ -452,84 +618,18 @@ local function dock_timer(force_name, ctx)
     end
 
     -- First tick after resume: thaw (instant power) + arm the countdown.
-    if ctx.timer.dock == nil then
-        remote.call('mts-v1', 'unpause_team', force_name)
-        if held_by_another_pause(force_name, ctx, force) then return end
-        -- Gather the team's online members onto the dock platform so they travel
-        -- with the base when the forced warp fires -- a member who reconnected
-        -- elsewhere (e.g. the landing pen) would otherwise be left behind.
-        local dock = ctx.warp.current and ctx.warp.current.surface
-        if dock and dock.valid then
-            for _, p in pairs(game.connected_players) do
-                -- Spectator-aware: a member spectating another team is on the
-                -- 'spectator' force, but dw.effective_force gives their real team,
-                -- so they aren't left behind on the dock when it's retired.
-                if p.valid and dw.effective_force(p) == force_name
-                    and (not p.character or p.character.surface ~= dock) then
-                    dw.safe_teleport(p, dock, {0, 0}, true)
-                end
-            end
-        end
-
-        -- Thaw from stasis: dock_wake.lua darkens the cold "frozen" evening sky to
-        -- the black default night and fades the cold wash, over the resume window,
-        -- driven at ~20Hz.
-        if dock and dock.valid then
-            dw.start_dock_wake(force_name, ctx, dock, game.tick)
-        else
-            dw.diag("dock_timer[%s]: RESUME but dock surface invalid -- no thaw", force_name)
-        end
-        ctx.timer.dock = DOCK_FORCED_WARP_SECONDS
-        if force and force.valid then
-            force.print({"dw-messages.dock-resume-print", DOCK_FORCED_WARP_SECONDS})
-        end
-        dw.diag("dock_timer[%s]: RESUME -> thawed (unpause), countdown=%ds", force_name, DOCK_FORCED_WARP_SECONDS)
-        return
-    end
+    if ctx.timer.dock == nil then return begin_resume(force_name, ctx, force) end
 
     if held_by_another_pause(force_name, ctx, force) then return end
     ctx.timer.dock = ctx.timer.dock - 1
     if ctx.timer.dock == DOCK_IMMINENT_SECONDS and force and force.valid then
-        force.print({"dw-messages.dock-imminent"})
-    end
-
-    if ctx.timer.dock <= 0 then
-        local target = ctx.warp.pending_destination
-        dw.diag("dock_timer[%s]: FORCED WARP out of dock -> %s", force_name, tostring(target))
-        -- prepare_warp needs status==awaiting to run. KEEP the rest of the dock
-        -- state until the warp CONFIRMS it advanced -- create_team_surface can fail
-        -- transiently, and tearing down first would strand the team unpaused on a
-        -- leaked dock with the deferred destination lost.
-        ctx.warp.status = defines.warp.awaiting
-        -- anything deployed on the dock while resuming stands on the world the
-        -- warp-out retires, as on any other departure
-        pack_deployables(force_name, ctx)
-        if prepare_warp_to_next_surface(force_name, ctx, target) then
-            -- Arrived: the dock became 'previous' and was retired. Clear dock state.
-            ctx.warp.docked = false
-            ctx.warp.resume_chosen = false
-            ctx.warp.pending_destination = nil
-            ctx.warp.dock_surface_name = nil
-            ctx.warp.dock_surface_index = nil
-            ctx.timer.dock = nil
-            dw.cancel_dock_wake(force_name)   -- dock retired; drop any wake state
-
-            play_team_sound(force_name, {path = "dw-warpdrive"})
-            reset_timer_vote(ctx)
-            dw.set_warp_evolution_factor(force_name, ctx)
-            ctx.pollution = 1
-            dw.gui.update_manual_warp_button()
-            dw.update_warp_platform_size(force_name, ctx)
-            -- Same post-Arrive re-init as the online warp: re-tile platforms and
-            -- relink the warp-side stairs/gate so aux infra survives the dock exit.
-            post_arrive_reinit(force_name, ctx)
+        if dw.world_hold.world(ctx) then
+            force.print({"dw-messages.dock-landing-imminent", dw.world_hold.name(ctx)})
         else
-            -- Transient create failure: stay docked + frozen, retry shortly.
-            dw.diag("dock_timer[%s]: warp-out FAILED -> stay docked, retry in 5s", force_name)
-            ctx.warp.status = defines.warp.docked
-            ctx.timer.dock = 5
+            force.print({"dw-messages.dock-imminent"})
         end
     end
+    if ctx.timer.dock <= 0 then leave_dock(force_name, ctx, force) end
 end
 dw.warp.dock_timer = dock_timer
 

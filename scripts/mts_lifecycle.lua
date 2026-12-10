@@ -97,6 +97,10 @@ local function on_team_surface_created(event)
         surface_index = surface.index,
     }
     ctx.warp.number = 0
+    -- The home shows under its planet's name, as every later warp world does
+    -- (generate_surface), not as 'mdw-team-1-w0'. MTS names it when it creates
+    -- it; an older MTS leaves that to us.
+    dw.name_home_surface(surface, ctx.warp.current.planet)
 
     dw.diag("on_team_surface_created: force=%s ADOPT warp #0 surface=%s planet=%s platform.warp.size=%s",
         force_name, dw.diag_surface(surface), tostring(ctx.warp.current.planet), tostring(ctx.platform.warp.size))
@@ -128,16 +132,6 @@ local function on_team_surface_created(event)
     end
 end
 
--- Mirror of warp.lua's calculate_manual_warp_time(), reading from the per-team
--- context instead of the flat globals. Kept in lockstep with the upstream
--- formula (base 10s + scaled warp-zone term, capped at the configured max).
-local function calculate_manual_warp_time(ctx)
-    local base_time = 10 -- seconds
-    local max_time = settings.global['dw-manual-warp-max-time'].value * 60
-    local warp_zone = math.floor(ctx.warp.number * settings.global['dw-manual-warp-zone-multiplier'].value)
-    return math.min(max_time, math.floor(base_time + warp_zone ^ 1.35))
-end
-
 -- Seed the team's warp-timer SHAPE when MTS starts its clock, but leave it
 -- INACTIVE. Under the restored DW research gate, the timer only goes live when
 -- the team researches warp-generator-1 (warp.lua warp_generator_research); until
@@ -153,13 +147,19 @@ local function on_team_clock_started(event)
     -- NOTE: ctx.timer.active is intentionally NOT armed here (it defaults false).
     -- Researching warp-generator-1 arms it -- see scripts/warp.lua.
     ctx.timer.warp = ctx.timer.base
-    ctx.timer.manual_warp = calculate_manual_warp_time(ctx)
+    ctx.timer.manual_warp = dw.warp.manual_warp_time(ctx)
 
     -- The team clock has begun: if the team has not already armed its warp clock
-    -- (warp-generator-1), start the long eviction grace so it cannot farm the home
-    -- planet forever (lever 2; warp_timer force-warps when it expires).
+    -- (warp-generator-1), start the long grace so it cannot farm the home planet
+    -- forever (lever 2; the warp clock starts by itself when it runs out).
     if not ctx.timer.active then
         ctx.timer.evict = dw.EVICT_GRACE_SECONDS
+        -- Said at the start, and again as the end comes near (warp.lua): the
+        -- clock that starts by itself must not come as a surprise.
+        local force = game.forces[force_name]
+        if force and force.valid then
+            force.print({"dw-messages.grace-start", dw.offline.clock(ctx.timer.evict), dw.offline.clock(ctx.timer.base)})
+        end
     end
     dw.diag("on_team_clock_started: force=%s seeded timer.warp=%ss manual_warp=%ss evict=%ss",
         force_name, tostring(ctx.timer.warp), tostring(ctx.timer.manual_warp), tostring(ctx.timer.evict))
@@ -198,6 +198,8 @@ local HANDLERS = {
     on_team_surface_created = on_team_surface_created,
     on_team_clock_started   = on_team_clock_started,
     on_team_released        = on_team_released,
+    -- scripts/team_tab.lua loads after this file, so it is looked up when called
+    on_team_tab_built       = function(event) dw.team_tab.on_tab_built(event) end,
 }
 
 -- Look each id up from MTS and attach its handler, in every session. The ids

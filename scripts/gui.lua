@@ -92,6 +92,10 @@ local function get_warp_frame(player)
     local surface_evolution = warp_frame.surface_evolution or warp_frame.add{type = "label", name = "surface_evolution", caption = {"dw-gui.planet_evolution", "0"}}
     local warpflow = warp_frame.warp_timer or warp_frame.add{type = "label", name = "warp_timer", caption = {"dw-gui.autowarp_timer", "0"}}
     local manualwarpflow = warp_frame.warp_timer_manual or warp_frame.add{type = "label", name = "warp_timer_manual", caption = {"dw-gui.manualwarp_timer", "0"}}
+    -- The team's offline rule, always in view: logging off is when it matters.
+    -- Slotted in under the timers, also in a frame an older version built.
+    local offline_rule = warp_frame.offline_rule or warp_frame.add{type = "label", name = "offline_rule",
+        index = manualwarpflow.get_index_in_parent() + 1, tooltip = {"dw-gui.offline-rule-tooltip"}}
     local destination_flow = warp_frame.destination_flow or warp_frame.add{type = "flow", name = "destination_flow", direction = "horizontal"}
     local warp_button = warp_frame.warp_button or warp_frame.add{type="button", name="warp_button", caption={"dw-gui.warp-button"}, style = "confirm_button"}
 
@@ -130,6 +134,9 @@ local function get_warp_frame(player)
     surface_evolution.visible = player_gui_settings.info_evolution and (ctx.nauvis_lab_exploded or false)
     warpflow.visible = player_gui_settings.info_warp_timer and ctx.timer.active and not ctx.victory
     manualwarpflow.visible = player_gui_settings.info_manual_timer and ctx.timer.active
+    offline_rule.visible = ctx.timer.active and not ctx.victory
+    offline_rule.caption = dw.offline.rule(ctx) == "stay" and {"dw-gui.offline-rule-stay"}
+        or {"dw-gui.offline-rule-dock", dw.offline.clock(dw.offline.dock_delay(ctx))}
     destination_flow.visible = selector_shown
     warp_button.visible = ctx.timer.active
 
@@ -480,10 +487,12 @@ end
 ------------------------------------------------------------
 --- P2 docking bay resume prompt (ADR-0006)
 ------------------------------------------------------------
--- A centered prompt shown to an online member of a DOCKED team. Clicking
--- "Resume warp" sets ctx.warp.resume_chosen, which dock_timer (warp.lua) acts on
--- to thaw power and warp the parked base out. Shown/hidden each second from
--- update() and immediately on join.
+-- A centered prompt shown to an online member of a DOCKED team. Clicking the
+-- resume button sets ctx.warp.resume_chosen, which dock_timer (warp.lua) acts on
+-- to thaw power and move the parked base out. Its title, button and countdown
+-- say which way out this dock has: back to the world that waits for the base
+-- (a dock under the offline rule), or on to the next world. Shown/hidden each
+-- second from update() and immediately on join.
 local DOCK_PROMPT = "dw_dock_prompt"
 
 local function hide_dock_prompt(player)
@@ -501,18 +510,25 @@ local function show_dock_prompt(player, ctx)
         -- Draggable titlebar (title + a draggable filler), matching the project's
         -- other movable windows.
         local titlebar = frame.add{type = "flow", name = "titlebar", direction = "horizontal"}
-        titlebar.add{type = "label", style = "frame_title", caption = {"dw-gui.dock-title"}}
+        titlebar.add{type = "label", name = "title", style = "frame_title"}
         local drag = titlebar.add{type = "empty-widget", name = "drag", style = "draggable_space_header"}
         drag.style.horizontally_stretchable = true
         drag.style.height = 24
         drag.drag_target = frame
-        local body = frame.add{type = "label", name = "body", caption = {"dw-gui.dock-body"}}
+        local body = frame.add{type = "label", name = "body"}
         body.style.single_line = false
-        body.style.maximal_width = 380
+        body.style.maximal_width = 460
         body.style.bottom_padding = 8
-        frame.add{type = "button", name = "dw_dock_resume", caption = {"dw-gui.dock-resume"}, style = "confirm_button"}
+        frame.add{type = "button", name = "dw_dock_resume", style = "confirm_button"}
         frame.add{type = "label", name = "status", caption = ""}
     end
+    -- A held world is where Resume goes back to; without one it is a warp.
+    local world = dw.world_hold.world(ctx) and dw.world_hold.name(ctx)
+    frame.titlebar.title.caption = world and {"dw-gui.dock-title-held", world} or {"dw-gui.dock-title"}
+    frame.dw_dock_resume.caption = world and {"dw-gui.dock-resume-held", world} or {"dw-gui.dock-resume"}
+    -- What happened while the team was away (offline_dock.lua), kept current:
+    -- it says how long ago the base docked.
+    frame.body.caption = dw.offline.summary(ctx)
     -- Reflect resume state: once chosen, disable the button and show the countdown.
     if ctx.warp.resume_chosen then
         frame.dw_dock_resume.enabled = false
@@ -521,8 +537,10 @@ local function show_dock_prompt(player, ctx)
             -- Another pause (an admin's /mts-pause) holds the team; see warp.lua.
             frame.status.caption = {"dw-gui.dock-status-held"}
         else
-            frame.status.caption = left and {"dw-gui.dock-status-countdown", math.max(0, math.floor(left))}
-                or {"dw-gui.dock-status-restoring"}
+            left = left and math.max(0, math.floor(left))
+            frame.status.caption = not left and {"dw-gui.dock-status-restoring"}
+                or world and {"dw-gui.dock-status-landing", left, world}
+                or {"dw-gui.dock-status-countdown", left}
         end
     else
         frame.dw_dock_resume.enabled = true

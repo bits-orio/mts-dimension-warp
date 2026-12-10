@@ -9,6 +9,9 @@
 ------------------------------------------------------------
 dw.platforms = dw.platforms or {}
 
+-- The planet each permanent floor is a surface of.
+local FLOOR_PLANET = {factory = "produstia", mining = "smeltus", power = "electria"}
+
 -- Create a permanent per-team dimension surface on a custom planet. Replaces
 -- upstream's game.planets[planet]:create_surface() (which bypasses MTS surface
 -- ownership / ADR-0004) with the mts-v1 create_team_surface seam, mirroring the
@@ -25,6 +28,7 @@ local function init_surface(force_name, ctx, role, planet_name)
         name             = 'mdw-' .. force_name .. '-' .. role,
         planet           = planet_name,
         map_gen_settings = mapgen,
+        localised_name   = game.planets[planet_name].prototype.localised_name,   -- "Produstia", not 'mdw-team-1-factory'
     })
     local surface = surface_name and game.surfaces[surface_name]
     if not (surface and surface.valid) then
@@ -45,6 +49,13 @@ local function init_surface(force_name, ctx, role, planet_name)
     surface.freeze_daytime = true
     surface.request_to_generate_chunks({0, 0}, 2)
     surface.force_generate_chunk_requests()
+    -- The floor shows under its planet's name, not 'mdw-team-1-factory'.
+    surface.localised_name = game.planets[planet_name].prototype.localised_name
+    -- A floor unlocked after platform-radar gets its spectate radar now: that
+    -- research only reached the floors that existed when it finished.
+    if dw.team_has_platform_radar(force_name) then
+        dw.ensure_floor_radar(force_name, surface, {0, 0})
+    end
     dw.diag("init_surface force=%s role=%s created %s (index=%d)", force_name, role, surface.name, surface.index)
     return surface
 end
@@ -146,7 +157,7 @@ end
 
 local function init_update_power_platform(force_name, ctx)
     if not ctx.platform.power.surface then
-        ctx.platform.power.surface = init_surface(force_name, ctx, 'power', 'electria')
+        ctx.platform.power.surface = init_surface(force_name, ctx, 'power', FLOOR_PLANET.power)
         if ctx.platform.power.surface then
             create_mining_power_teleporters_logistic(force_name, ctx)
         end
@@ -175,7 +186,7 @@ dw.platforms.init_update_power_platform = init_update_power_platform
 
 local function init_update_mining_platform(force_name, ctx)
     if not ctx.platform.mining.surface then
-        ctx.platform.mining.surface = init_surface(force_name, ctx, 'mining', 'smeltus')
+        ctx.platform.mining.surface = init_surface(force_name, ctx, 'mining', FLOOR_PLANET.mining)
         if ctx.platform.mining.surface then
             create_factory_mining_teleporters_logistic(force_name, ctx)
         end
@@ -193,7 +204,7 @@ dw.platforms.init_update_mining_platform = init_update_mining_platform
 
 local function init_update_factory_platform(force_name, ctx)
     if not ctx.platform.factory.surface then
-        ctx.platform.factory.surface = init_surface(force_name, ctx, 'factory', 'produstia')
+        ctx.platform.factory.surface = init_surface(force_name, ctx, 'factory', FLOOR_PLANET.factory)
         if ctx.platform.factory.surface then
             create_warp_factory_teleporters_logistic(force_name, ctx)
         end
@@ -281,3 +292,24 @@ end
 
 
 dw.register_event(defines.events.on_research_finished, on_technology_research_finished)
+
+-- Saves from before team surfaces had display names: name the floors after
+-- their planets, and a dock that is in use.
+local function name_existing_surfaces()
+    for _, ctx in pairs(storage.teams or {}) do
+        for role, planet in pairs(FLOOR_PLANET) do
+            local surface = ctx.platform and ctx.platform[role] and ctx.platform[role].surface
+            if surface and surface.valid then
+                surface.localised_name = game.planets[planet].prototype.localised_name
+            end
+        end
+        local current = ctx.warp and ctx.warp.current or {}
+        local world = current.surface
+        if world and world.valid and ctx.warp.docked then
+            world.localised_name = {"dw-gui.dock-surface-name"}
+        elseif world and world.valid then
+            dw.name_home_surface(world, current.planet or "")   -- a home adopted before homes were named
+        end
+    end
+end
+dw.register_event('on_configuration_changed', name_existing_surfaces)

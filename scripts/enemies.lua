@@ -83,6 +83,7 @@ local function force_enemy_attack(force_name, ctx)
 		unit_count = 500,
 		unit_search_distance = math.min(5000, 3000 * ((time_passed - 10) / 30))
 	}
+	ctx.warp.last_forced_attack = game.tick   -- when the last order went out
 end
 
 --- Calculate and set the new evolution value when warping depending on warp number,
@@ -104,8 +105,54 @@ local function set_warp_evolution_factor(force_name, ctx)
 end
 dw.set_warp_evolution_factor = set_warp_evolution_factor
 
+------------------------------------------------------------
+--- When the forced attacks come
+------------------------------------------------------------
+-- A forced attack order comes every two minutes of a team's own time on its
+-- planet. The first is due on the server's next two-minute mark after the team
+-- arrives, as it always was; from then on the team keeps its own beat
+-- (ctx.warp.next_forced_attack, the tick the next order is due). A base that
+-- waits in the docking bay takes its beat along: scripts/world_hold.lua reads
+-- how long was left when the base docked and gives the same time back when it
+-- lands. On the server's own beat a team could come back to an order up to two
+-- minutes sooner than it had been due.
+local ATTACK_PERIOD = 2 * 60 * 60   -- ticks
+
+dw.forced_attack = {}
+
+local function due_tick(ctx)
+    if not ctx.warp.next_forced_attack then
+        ctx.warp.next_forced_attack = (math.floor(game.tick / ATTACK_PERIOD) + 1) * ATTACK_PERIOD
+    end
+    return ctx.warp.next_forced_attack
+end
+
+--- Ticks until the team's next forced attack order.
+function dw.forced_attack.ticks_left(ctx)
+    return math.max(0, due_tick(ctx) - game.tick)
+end
+
+--- The next order is due this many ticks from now.
+function dw.forced_attack.set_ticks_left(ctx, ticks)
+    ctx.warp.next_forced_attack = game.tick + ticks
+end
+
+--- A new world: the beat starts again from the server's next mark.
+function dw.forced_attack.restart(ctx)
+    ctx.warp.next_forced_attack = nil
+end
+
+-- Once a second per team. A docked base is skipped without its beat moving on.
+local function forced_attack_turn(force_name, ctx)
+    if ctx.warp.docked or game.tick < due_tick(ctx) then return end
+    local next_due = ctx.warp.next_forced_attack + ATTACK_PERIOD
+    -- never a burst of orders to catch up on marks that were missed
+    ctx.warp.next_forced_attack = next_due > game.tick and next_due or game.tick + ATTACK_PERIOD
+    force_enemy_attack(force_name, ctx)
+end
+
 -- Exposed for the selftest harness (scripts/selftest.lua).
 dw.pollute = pollute
 
 dw.register_team_tick(180, pollute)
-dw.register_team_tick(7200, force_enemy_attack)
+dw.register_team_tick(60, forced_attack_turn)

@@ -188,6 +188,7 @@ local function generate_surface(force_name, ctx, target)
         name             = 'mdw-' .. force_name .. '-' .. utils.base_planet(planet) .. '-w' .. next_number,
         planet           = tie_planet and planet or nil,
         map_gen_settings = mapgen,
+        localised_name   = planet_proto and planet_proto.localised_name,   -- shown by MTS from the first moment
     })
     dw.diag("generate_surface force=%s create_team_surface returned %s",
         force_name, tostring(surface_name))
@@ -258,17 +259,23 @@ local function generate_dock_surface(force_name, ctx)
     -- the parked base reads as floating in space, not parked on dirt.
     mapgen.autoplace_settings = mapgen.autoplace_settings or {}
     mapgen.autoplace_settings.tile = { treat_missing_as_default = false, settings = { ["dimension-space"] = {} } }
+    -- Nothing grows or lies in the void. Left at their defaults, the generator
+    -- works out every tree, rock, ore and decorative of Neo Nauvis for chunks
+    -- that can take none of them, in the one tick the base docks in.
+    mapgen.autoplace_settings.entity = { treat_missing_as_default = false, settings = {} }
+    mapgen.autoplace_settings.decorative = { treat_missing_as_default = false, settings = {} }
 
-    -- Unique per dock cycle: ctx.warp.number is stable while docked (docking does
-    -- not bump it) and increments after each resume warp, so successive docks get
-    -- distinct names -- a fresh dock can never alias the PREVIOUS dock that is
-    -- still being deleted asynchronously (game.delete_surface is deferred).
+    -- One name per warp number. A team can dock more than once on one world (a
+    -- dock under the offline rule comes back to it), but never within a minute
+    -- of leaving the dock before, so the earlier surface of this name is long
+    -- deleted (game.delete_surface is deferred to the end of its tick).
     local dock_name = "mdw-" .. force_name .. "-dock-w" .. ctx.warp.number
     dw.diag("generate_dock_surface force=%s name=%s", force_name, dock_name)
     local surface_name = remote.call("mts-v1", "create_team_surface", force_name, {
         name             = dock_name,
         planet           = "neo-nauvis",
         map_gen_settings = mapgen,
+        localised_name   = {"dw-gui.dock-surface-name"},   -- "Docking bay", not 'mdw-team-1-dock-w0'
     })
     local surface = surface_name and game.surfaces[surface_name]
     if not (surface and surface.valid) then
@@ -285,6 +292,7 @@ local function generate_dock_surface(force_name, ctx)
     }
     ctx.warp.dock_surface_name  = surface.name
     ctx.warp.dock_surface_index = surface.index
+    surface.localised_name = {"dw-gui.dock-surface-name"}   -- for an MTS that does not take the name at creation
 
     dw.set_surface_owner(surface.index, force_name)
     surface.request_to_generate_chunks({x = 0, y = 0}, ctx.platform.warp.size / 32 + 1)
@@ -306,7 +314,8 @@ dw.generate_dock_surface = generate_dock_surface
 ------------------------------------------------------------
 -- After the platform has been cloned onto the new surface, retire the old one
 -- through MTS (the single grounded deletion path -- ADR-0004). Forgets the
--- surface-index mapping too so the reverse map stays accurate.
+-- surface-index mapping too so the reverse map stays accurate. A world that is
+-- held for a docked team is the one surface this leaves alone.
 --
 -- DIVERGENCE: upstream's update_surfaces_properties() deleted the previous
 -- surface itself (game.delete_surface) and re-associated nauvis to its planet.
@@ -323,7 +332,13 @@ local function update_surfaces_properties(force_name, ctx)
 
     local previous = ctx.warp.previous
     local result = "none"
-    if previous and previous.surface and previous.surface.valid then
+    if previous and ctx.warp.held and ctx.warp.held.world == previous then
+        -- The base docked under the offline rule: its world waits for it
+        -- (scripts/world_hold.lua) and stays the team's, owner mapping included.
+        result = "held"
+        dw.diag("update_surfaces_properties force=%s previous=%s is held, not retired",
+            force_name, dw.diag_surface(previous.surface))
+    elseif previous and previous.surface and previous.surface.valid then
         dw.diag("update_surfaces_properties force=%s retiring previous=%s",
             force_name, dw.diag_surface(previous.surface))
         dw.clear_surface_owner(previous.surface.index)
@@ -380,6 +395,7 @@ function dw.cleanup_orphan_dock_surfaces(live_override, pattern)
                 add(ctx.warp.current and ctx.warp.current.name)
                 add(ctx.warp.previous and ctx.warp.previous.name)
                 add(ctx.warp.dock_surface_name)
+                add(ctx.warp.held and ctx.warp.held.world and ctx.warp.held.world.name)
             end
             if ctx.platform then
                 for _, role in ipairs({"factory", "mining", "power"}) do

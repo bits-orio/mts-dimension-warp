@@ -1,6 +1,7 @@
 -- change default import for items when importing on space platform.
 require 'prototypes.update-final.collision'
 require 'prototypes.update-final.pipeline-extent'
+require 'prototypes.update-final.spoil-triggers'
 
 if mods['space-age'] then
     for _, planet in pairs(data.raw.planet) do

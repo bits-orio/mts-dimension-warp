@@ -276,6 +276,38 @@ function dw.surface_role(ctx, surface)
     return "surface"
 end
 
+--- Gives a team's first world its display name, unless it has one. MTS makes
+--- that world on Neo Nauvis for every team ('mdw-<force>-w0'), but ties only the
+--- first team's to the planet, so the planet is not read off the surface.
+function dw.name_home_surface(surface, planet_name)
+    if surface.localised_name then return end
+    local planet = surface.planet or game.planets[surface.name:find("^mdw%-team%-%d+%-w0$") and "neo-nauvis" or planet_name]
+    if planet then surface.localised_name = planet.prototype.localised_name end
+end
+
+--- True on one second in every `period` seconds, a different one for each team.
+--- Periodic work for many teams is spread over the ticks this way instead of
+--- landing on one: on a busy server most teams are docked most of the time.
+--- Call it from a once-a-second team tick.
+function dw.team_turn(force_name, period)
+    local force = game.forces[force_name]
+    return force ~= nil and (math.floor(game.tick / 60) + force.index) % period == 0
+end
+
+-- The surfaces a team stands on right now, keyed by surface index: its warp
+-- world or dock, plus the three permanent floors it has unlocked so far.
+function dw.team_surfaces(ctx)
+    local out = {}
+    local function add(surface) if surface and surface.valid then out[surface.index] = surface end end
+    if ctx.warp.current then add(ctx.warp.current.surface) end
+    if ctx.platform then
+        add(ctx.platform.factory and ctx.platform.factory.surface)
+        add(ctx.platform.mining  and ctx.platform.mining.surface)
+        add(ctx.platform.power   and ctx.platform.power.surface)
+    end
+    return out
+end
+
 ------------------------------------------------------------
 --- Surface index <-> force reverse map
 ------------------------------------------------------------

@@ -1,5 +1,14 @@
 --- All surface platform related function
 ------------------------------------------------------------
+dw.platforms = dw.platforms or {}
+
+-- The part of a warp world that travels with the team: the platform and a
+-- one-tile rim around it, so what stands on the edge is caught too.
+function dw.platforms.travel_area(ctx)
+    return math2d.bounding_box.create_from_centre({0, 0}, ctx.platform.warp.size + 2, ctx.platform.warp.size + 2)
+end
+
+local STAYS_ON_THE_FLOOR = {["character"] = true, ["item-entity"] = true, ["character-corpse"] = true}
 
 -- v1 CORE port: per-team. Reads ctx.warp.current.surface / ctx.platform.warp.size
 -- (the flat globals are never set by the per-team path -> nil -> crash). The
@@ -42,13 +51,18 @@ local function update_warp_platform_size(force_name, ctx)
         end
     end
 
+    -- Clear what is not the team's off the floor: trees, rocks, wreckage. A body
+    -- stays, whatever its force: a member spectating another team is on MTS's
+    -- spectator force meanwhile, and a visitor is on another team's. So does
+    -- what lies on the floor: a dropped item and a dead member's corpse belong
+    -- to nobody's force, but they are the team's, and travel with the platform.
     local stuff_to_remove = surface.find_entities_filtered {
         area = filter_area,
         force = {force_name, "enemy"},
         invert = true,
     }
     for _, stuff in pairs(stuff_to_remove) do
-        stuff.destroy()
+        if not STAYS_ON_THE_FLOOR[stuff.type] then stuff.destroy() end
     end
     surface.set_tiles(tiles)
     if size >= 12 then
@@ -80,11 +94,16 @@ end
 -- source/destination surfaces (ctx.previous -> ctx.current) and the status guard
 -- changed. The vehicle/train/player/K2-shelter handling is untouched, just
 -- sourced from the ctx surfaces.
-local function teleport_platform(force_name, ctx)
+-- Two moves are not a warp (scripts/world_hold.lua). Leaving a world that is
+-- held: nobody is left behind on it, because it is not retired. Landing back on
+-- it (landing = true): what waits on the platform's place, the enemies that
+-- stood there, is not cleared away.
+local function teleport_platform(force_name, ctx, landing)
     if ctx.warp.status ~= defines.warp.warping then return end
+    local source_is_held = ctx.warp.held ~= nil and ctx.warp.held.world == ctx.warp.previous
 
     local platform_area = math2d.bounding_box.create_from_centre({0, 0}, ctx.platform.warp.size, ctx.platform.warp.size)
-    local platform_area_delta = math2d.bounding_box.create_from_centre({0, 0}, ctx.platform.warp.size + 2, ctx.platform.warp.size + 2)
+    local platform_area_delta = dw.platforms.travel_area(ctx)
 
     local source = ctx.warp.previous.surface
     local destination = ctx.warp.current.surface
@@ -113,7 +132,7 @@ local function teleport_platform(force_name, ctx)
         clone_tiles = true,
         clone_entities = false,
         clone_decoratives = false,
-        clear_destination_entities = true,
+        clear_destination_entities = not landing,
         clear_destination_decoratives = true,
         expand_map = true,
         create_build_effect_smoke = false,
@@ -182,7 +201,7 @@ local function teleport_platform(force_name, ctx)
                 -- including the warp #0 home (planet == "nauvis"), so there is no
                 -- "leaving nauvis -> keep them" exception anymore. Guard the character:
                 -- a ghost/spectator-controller player has none.
-                if player.character and player.character.valid then
+                if not source_is_held and player.character and player.character.valid then
                     leave_behind(player.character, force_name)
                 end
             end
@@ -207,7 +226,7 @@ local function teleport_platform(force_name, ctx)
         if p and not p.connected then
             if math2d.bounding_box.contains_point(platform_area_delta, char.position) then
                 dw.safe_teleport(char, destination, char.position, true)   -- move the body
-            else
+            elseif not source_is_held then
                 leave_behind(char, force_name)   -- left behind on the retired source -> respawn on reconnect
             end
         end
@@ -383,6 +402,7 @@ local function team_has_platform_radar(force_name)
     local t = force and force.valid and force.technologies["platform-radar"]
     return t and t.researched or false
 end
+dw.team_has_platform_radar = team_has_platform_radar
 
 --- force update some entities that may be broken due to clone (new unit_numbers)
 --- and the fact surfaces are not linked to planet as soon as they are created.
