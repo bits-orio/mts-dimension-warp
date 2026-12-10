@@ -8,14 +8,14 @@
 #   ./link-mods.sh --unlink  remove the links and restore the parked .zip files
 #
 # Override paths with env vars if your layout differs:
-#   FACTORIO_MODS=~/.factorio/mods SRC_MTS=~/src/multi-team-support \
-#   SRC_MDW=~/src/mts-dimension-warp ./link-mods.sh
+#   FACTORIO_MODS=~/.factorio/mods SRC_MTS=~/src/mods/multi-team-support \
+#   SRC_MDW=~/src/mods/mts-dimension-warp ./link-mods.sh
 
 set -euo pipefail
 
 MODS_DIR="${FACTORIO_MODS:-$HOME/.factorio/mods}"
-SRC_MTS="${SRC_MTS:-$HOME/src/multi-team-support}"
-SRC_MDW="${SRC_MDW:-$HOME/src/mts-dimension-warp}"
+SRC_MTS="${SRC_MTS:-$HOME/src/mods/multi-team-support}"
+SRC_MDW="${SRC_MDW:-$HOME/src/mods/mts-dimension-warp}"
 
 # mod name (must match info.json "name") -> source tree
 declare -A MODS=(
