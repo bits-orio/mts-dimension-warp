@@ -29,11 +29,18 @@ The first half of a warp — the platform leaves the current surface.
 The second half — the platform reaches the next surface. With a member online, Depart and Arrive happen together.
 
 **Docking bay**:
-A safe holding surface a team Departs to, but does not Arrive from, when its warp timer expires with every member offline. The team is frozen there until a member returns and chooses to resume.
+A safe holding surface a team's base Departs to once every member is offline. The team is frozen there until a member returns and chooses to resume. A dock under the Offline rule is a pause: the world the base left is a Held world, and the base lands back on it. A dock because the warp timer expired with every member offline stands for the warp: resuming Arrives on the next world.
 _Avoid_: limbo, adrift (earlier names for it), space station
 
+**Offline rule**:
+What a team's base does once its last member has logged off. "Dock" (the default): after the team's manual warp time, and at least a minute, the base leaves for the Docking bay and its world is held. "Stay": the base stays on its world until the warp timer runs out. Any member sets it in Team Settings.
+
+**Held world**:
+The world a base left for the Docking bay under the Offline rule, kept as it was until the base lands back on it: its enemies switched off where they stand, its pollution set aside, the warp timer stopped. Only a warp ends a world.
+_Avoid_: paused planet, frozen world (the base is frozen, the world is held)
+
 **Thaw**:
-Resuming a docked team after a member chooses to: power returns gradually, then a warp becomes imminent. Its frozen-and-warming visual exists only under Space Age.
+Resuming a docked team after a member chooses to: power returns, then the base leaves the dock. It lands back on its Held world, or warps on to the next one when the dock stood for a warp. Its frozen-and-warming visual exists only under Space Age.
 
 **Fairness seed**:
 A team-independent world seed derived from the map seed, the destination planet, and the warp number — so any two teams reaching the same planet at the same warp number face the identical world. A host setting can replace it with full randomization.

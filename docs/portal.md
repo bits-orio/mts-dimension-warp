@@ -22,7 +22,7 @@ Playable and in active development, running on public multiplayer servers. The p
 - Every team warps on its own clock, never in lockstep with anyone else.
 - Worlds are seeded deterministically: two teams that reach the same planet at the same warp number face the identical world, so nobody wins or loses on the luck of the draw. A host setting restores full randomization for non-competitive play.
 - A finish line. Research `stabilize-dimensions` to win. The race is ranked but non-terminal, so the first team to finish stops warping and roams free while everyone else races on.
-- A docking bay parks a team whose timer expires with no member online, instead of dropping an undefended base onto a fresh hostile world. It thaws when someone comes back and chooses to resume.
+- Log off and your base waits in a docking bay, frozen and safe. Its world waits with it, so you come back to the same place and the same fight.
 - Dimensions vary wildly: resource-rich worlds, barren rock, islands, and worlds the biters already ate.
 - Per-team factory, mining and power floors your team unlocks and keeps across every warp; deaths respawn you on the safe factory floor.
 - Harvesters strip a world's ore while you are there, and warp gates, linked loaders and a radio station keep the platform running.
