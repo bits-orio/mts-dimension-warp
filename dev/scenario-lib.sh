@@ -65,11 +65,24 @@ scen_server_start() { # <save>
   scen_wait "changing state from\(CreatingGame\) to\(InGame\)" 120
 }
 
+# Waits up to <seconds> for <pid> to exit; fails if it is still there. A plain
+# loop, not `tail --pid`: where tail cannot set up its file watch (uutils tail
+# under a full inotify limit) it gives up at once, and the kill -9 that follows
+# stopped the server in the middle of its save.
+scen_wait_exit() { # <pid> <seconds>
+  local i
+  for i in $(seq 1 $(($2 * 4))); do
+    kill -0 "$1" 2>/dev/null || return 0
+    sleep 0.25
+  done
+  return 1
+}
+
 # SIGTERM: the server saves the map into the file it was started with.
 scen_server_stop() {
   [ -n "$SERVER_PID" ] || return 0
   kill -TERM "$SERVER_PID" 2>/dev/null
-  timeout 60 tail --pid="$SERVER_PID" -f /dev/null || kill -9 "$SERVER_PID" 2>/dev/null
+  scen_wait_exit "$SERVER_PID" 60 || kill -9 "$SERVER_PID" 2>/dev/null
   wait "$SERVER_PID" 2>/dev/null
   SERVER_PID=""
   exec 7>&- 2>/dev/null
@@ -113,7 +126,7 @@ scen_client_stop() {
   local leaves
   leaves=$(grep -c -e "\[LEAVE\] $SCEN_NAME left" -e "${ABBR}_TEST STEP left" "$SERVER_LOG")
   kill "$CLIENT_PID" 2>/dev/null
-  timeout 20 tail --pid="$CLIENT_PID" -f /dev/null || kill -9 "$CLIENT_PID" 2>/dev/null
+  scen_wait_exit "$CLIENT_PID" 20 || kill -9 "$CLIENT_PID" 2>/dev/null
   wait "$CLIENT_PID" 2>/dev/null
   CLIENT_PID=""
   rm -f "$SCEN_GUI/pid" "$SCEN_GUI"/confirmed-*
