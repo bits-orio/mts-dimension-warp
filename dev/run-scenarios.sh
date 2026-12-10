@@ -6,8 +6,8 @@
 # landing pen and types /mdw-resume, /mdw-offlinewarp, /mts-pause and
 # /mts-resume into its console through dev/gui-drive.sh. A member leaving or
 # rejoining is that client stopping or starting. While nobody is online the
-# test mod fast-forwards the game so the team's real warp timer runs out and it
-# docks.
+# test mod fast-forwards the game until the team docks: under the default
+# offline rule that is about a minute after the last member left.
 #
 # Sessions:
 #   main  [base]       7  last member leaves -> dock, rejoin, /mdw-resume -> arrives live
@@ -40,7 +40,7 @@ DEV="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DEV/scenario-lib.sh"
 PORT=""   # set by scen_server_start
 TEST_MOD_DIR="$DEV/mods/mdw-scenario-test"
-MTS_REPO="$HOME/src/multi-team-support"
+MTS_REPO="$HOME/src/mods/multi-team-support"
 PEN_BUTTON=(185 139)        # MTS landing pen "Start a new team" at 1280x720, UI scale 1
 WELCOME_CLOSE=(846 53)      # MTS welcome window's close button
 TEAM=""
@@ -83,12 +83,15 @@ start_session() {
   claim_team
 }
 
-# The last member leaves; the test mod fast-forwards until the warp timer
-# docks the team, then the member comes back.
+# The last member leaves; the test mod fast-forwards until the team docks,
+# then the member comes back.
 leave_until_docked() {
   scen_step "/mdwt ff-on-leave" ff-armed || return 1
+  # Marked before the member leaves: fast-forwarded, the dock can come before
+  # the client has finished quitting.
+  scen_mark
   scen_client_stop
-  scen_mark; scen_wait "${ABBR}_TEST STEP docked" 600 || return 1
+  scen_wait "${ABBR}_TEST STEP docked" 600 || return 1
   echo "  $(scen_line "${ABBR}_TEST INFO docked-after" | sed -E "s/^.*${ABBR}_TEST //")"
   scen_client_start || return 1
 }

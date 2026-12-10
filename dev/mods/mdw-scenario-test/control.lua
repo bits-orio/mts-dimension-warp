@@ -227,11 +227,24 @@ local function watch(kind, seconds)
     storage.watch = { kind = kind, deadline = game.tick + seconds * 60, started = game.tick }
 end
 
-local function docked_checks(prefix)
+-- world_waits: the dock is one under the offline rule (a pause: the world the
+-- base left is held for it), not the stop before the next world (a warp that
+-- fired with nobody online, /mdw-offlinewarp here: that world is retired).
+local function docked_checks(prefix, world_waits)
+    storage.world_waits = world_waits
     local dock = dock_surface()
     check(prefix .. "-dock-surface", dock ~= nil, dock and dock.name or "no dock surface owned")
     local f = find_fixtures()
     check(prefix .. "-base-on-dock", f ~= nil and dock ~= nil and f.surface == dock, describe(f))
+    -- (find_fixtures prefers a world to the dock, so the check above also says
+    -- the base is not standing on a held world twice.)
+    local home = storage.home
+    local waits = home.valid and mts("get_surface_owner", home.name) == storage.team
+    if world_waits then
+        check(prefix .. "-world-waits", waits, home.valid and home.name or "the world the base left is gone")
+    else
+        check(prefix .. "-world-retired", not waits, home.valid and (home.name .. " is still the team's") or "gone")
+    end
     expect_frozen(prefix, f)
 end
 
@@ -241,19 +254,33 @@ local WATCHERS = {
         if not (dock_surface() and mts("is_team_paused", storage.team)) then return false end
         game.speed = 1
         local dock = dock_surface()
-        say("INFO", "docked-after", string.format("%.0f game seconds of fast-forward", (game.tick - w.started) / 60))
-        docked_checks("docked")
+        local waited = (game.tick - w.started) / 60
+        say("INFO", "docked-after", string.format("%.0f game seconds of fast-forward", waited))
+        -- The default offline rule: the base docks about a minute after the last
+        -- member left (the manual warp time at warp 0, never under a minute),
+        -- long before the 15 minute warp timer runs out.
+        check("docked-by-the-offline-rule", waited >= 55 and waited <= 120,
+            string.format("docked %.0f game seconds after the member left", waited))
+        docked_checks("docked", true)
         expect_events("docked-paused-by-script", "paused", 1, "script")
         step("docked", dock.name)
         return true
     end,
-    -- The base arrived on a new world: the fixtures are on a team surface that
-    -- is not a dock, and no dock is left.
+    -- The base is off the dock: the fixtures are on a team surface that is not a
+    -- dock, and no dock is left. From a dock under the offline rule that surface
+    -- is the world the base left; from the other kind it is a new one.
     arrival = function()
         local f = find_fixtures()
         if not (f and not f.surface.name:match(DOCK_PATTERN) and not dock_surface()) then return false end
         local tag = storage.arrival_tag or "arrived"
         say("INFO", tag .. "-after", string.format("%.0f game seconds", (game.tick - storage.watch.started) / 60))
+        local left = storage.home.valid and storage.home.name or "a world that is gone"
+        if storage.world_waits then
+            check(tag .. "-back-on-the-world-it-left", f.surface == storage.home, f.surface.name .. ", left " .. left)
+        else
+            check(tag .. "-on-a-new-world", f.surface ~= storage.home, f.surface.name .. ", left " .. left)
+        end
+        storage.home = f.surface
         expect_live(tag, f)
         step("arrived", f.surface.name)
         return true
@@ -271,7 +298,7 @@ script.on_event(defines.events.on_player_left_game, function(e)
 end)
 
 STEPS["check-docked"] = function()
-    docked_checks("docked-online")
+    docked_checks("docked-online", false)
     step("check-docked")
 end
 
