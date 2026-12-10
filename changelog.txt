@@ -1,4 +1,47 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.9.2
+Date: 09/12/2026
+  Major Features:
+    - The offline rule. Once a team's last member has been offline for the team's manual warp
+      time, and at least a minute, the base leaves for the docking bay and waits there. Its
+      world waits too, as it was left: the same enemies in the same places, the same pollution
+      and evolution, the same time on the warp timer. Resuming lands the base back on that
+      world, on the same spot. Before, the base stayed on its world with nobody to defend it
+      until the warp timer ran out.
+    - Any member can pick the other rule in Team Settings, under Dimension Warp: the base stays
+      on its world until the warp timer runs out and docks then. From that dock a team resumes
+      on the next world, as before.
+    - A docked base is frozen all the way. Machines that burn fuel stop, captive biter spawners
+      stay captive, nothing spoils, and enemies that turn up on the dock or the floors are
+      removed. Before, a docked base only lost its electric power, and with Space Age eggs
+      hatched inside it.
+  Changes:
+    - The warp panel shows the team's offline rule, and the label over a base counts down to
+      the dock once its team is offline. The dock window says when and why the base docked,
+      what was destroyed before it did, whether its world waits, and where the rule is changed.
+    - Each member is told the rule in chat once, again when it changes, and whenever they are
+      the first one back.
+    - A new team without a warp generator: when its 30 minutes of grace end, the warp timer
+      starts at 15:00 and nothing warps. Chat says what is coming at the start of the grace,
+      five minutes and one minute before its end, and when it ends. Before, the base was warped
+      the moment the grace ended.
+    - Items lying on the platform and the corpse of a member who died there travel with it.
+      Before, every warp deleted them.
+    - Enemies standing on the platform when it docks do not come along. With the base's world
+      held they wait there; otherwise they are left behind.
+    - Worlds, floors and the docking bay show under readable names ("Docking bay",
+      "Produstia", the planet's name) on the label over a base and in the Teams list.
+    - Needs Multi-Team Support 0.7.18.
+  Bugfixes:
+    - A member who is spectating another team when their own team warps keeps their character
+      and inventory. Before, the character was deleted.
+    - A member who reconnects stands where they logged off on the platform. Before, they were
+      put at its middle.
+    - A floor unlocked after Platform Radar gets its spectate radar.
+  Locale:
+    - Polish and Russian texts for the docking bay, the offline rule and the grace period.
+      They are machine translations; corrections are welcome.
+---------------------------------------------------------------------------------------------------
 Version: 0.9.1
 Date: 19/11/2026
   Bugfixes:
