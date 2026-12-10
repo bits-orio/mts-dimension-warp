@@ -61,3 +61,6 @@ prototypes/science-pack.lua
 
 # Editor workspace files
 *.code-workspace
+
+# Python bytecode of the field rig (dev/field/)
+__pycache__/
