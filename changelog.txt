@@ -1,4 +1,22 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.9.4
+Date: 12/12/2026
+  Features:
+    - The game's Bonuses window lists what the warp research gives. A Dimension Warp card under
+      it shows the time on each world, how much of it warp generator research added, and the
+      size of the warp platform and of each floor. The window opens with the game's own button,
+      which the game enables with a team's first research of its own bonuses.
+  Changes:
+    - Mining a harvester's gate on Smeltus while the harvester is deployed calls it home and
+      hands over no deploy item. With the harvester home, the same click hands the item over,
+      as before. The shortcut gives the item at any time.
+  Bugfixes:
+    - A base that lands back on its world after a pause in the docking bay has both harvesters
+      and the mobile gate where they stood, with what was in them. Before, the harvesters
+      stayed home on Smeltus and the mobile gate by the warp gate.
+    - The Polish and Russian descriptions of the warp generator levels say 5 minutes a level,
+      as the English one does.
+---------------------------------------------------------------------------------------------------
 Version: 0.9.3
 Date: 11/12/2026
   Features:
