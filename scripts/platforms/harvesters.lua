@@ -312,6 +312,8 @@ local function link_harvester_pipe_chest(force_name, ctx, side)
 
 end
 
+--- Brings a deployed harvester home to the mining floor. Returns where it
+--- stood, or nil when it was home already.
 local function recall_harvester(force_name, ctx, side)
     if not ctx.harvesters[side].deployed then return end
     local surface = ctx.warp.current.surface
@@ -364,6 +366,7 @@ local function recall_harvester(force_name, ctx, side)
     if not utils.is_nil_or_invalid(mobile) then mobile.destroy() end
     ctx.harvesters[side].deployed = false
     link_harvester_pipe_chest(force_name, ctx, side)
+    return deployed_center
 end
 dw.platforms.recall_harvester = recall_harvester
 
@@ -482,7 +485,9 @@ local function harvester_placed(event)
     link_harvester_pipe_chest(force_name, ctx, side)
 end
 
-local function replace_mined_item(ctx, side, event)
+-- What mining a harvester's gate hands over: the team's deploy item of its
+-- current size in place of the gate's own, or nothing when keep is false.
+local function replace_mined_item(ctx, side, event, keep)
     if event.name == defines.events.script_raised_destroy then return end
     local mobile_gate = 'harvester-' .. side .. '-mobile-gate'
     local buffer = event.buffer
@@ -491,10 +496,11 @@ local function replace_mined_item(ctx, side, event)
             if buffer[i].name == mobile_gate then
                 local new_gate = {name = ctx.harvesters[side].mobile_name,count = buffer[i].count}
                 buffer[i].clear()
-                buffer.insert(new_gate)
+                if keep then buffer.insert(new_gate) end
             end
         end
     end
+    if not keep then return end
 
     if settings.global['dw-harvester-only-one'].value and event.player_index then
         local quantity = 0
@@ -528,7 +534,7 @@ local function harvester_mined(event)
     if string.match(name, "harvester%-%a+%-mobile%-gate") then
         local side = string.match(name, "harvester%-(%a+)%-mobile%-gate")
         recall_harvester(force_name, ctx, side)
-        replace_mined_item(ctx, side, event)
+        replace_mined_item(ctx, side, event, true)
     end
 
     if string.match(name, "harvester%-%a+%-gate") then
@@ -536,8 +542,11 @@ local function harvester_mined(event)
         local new_gate = entity.surface.find_entity(name, entity.position)
         new_gate.destructible = false
         ctx.harvesters[side].gate = new_gate
-        recall_harvester(force_name, ctx, side)
-        replace_mined_item(ctx, side, event)
+        -- Mining the gate at home calls a deployed harvester back, and that is
+        -- all it does then: the deploy item is handed over when the harvester
+        -- was home, for taking it out.
+        local recalled = recall_harvester(force_name, ctx, side) ~= nil
+        replace_mined_item(ctx, side, event, not recalled)
     end
 
 end

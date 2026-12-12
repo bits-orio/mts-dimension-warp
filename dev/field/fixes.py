@@ -1697,6 +1697,132 @@ def f_bonus(sc):
     c.shot(os.path.join(scn.RESULTS, f"{sc.name}-researched.png"))
 
 
+# ---------------------------------------------------------------------------------------------
+# Harvesters: what the deploy item is for
+HARVESTER_TECHS = ("warp-generator-1", "warp-platform-size-1", "factory-platform", "mining-platform", "mining-platform-upgrade-1",
+                   "electrified-ground", "dimension-harvester-left-1", "dimension-harvester-right-1")
+SPOTS = {"left": (-40, 0), "right": (40, 0)}     # on the world, a harvester's width clear of the platform
+CLEAR_GROUND = """local s = game.surfaces["SURF"]
+    s.request_to_generate_chunks({X, Y}, 2) s.force_generate_chunk_requests()
+    for _, e in pairs(s.find_entities_filtered{area = {{X - 11, Y - 11}, {X + 11, Y + 11}}}) do
+        if e.valid and e.type ~= "character" and e.type ~= "resource" then e.destroy() end
+    end
+    local tiles = {}
+    for x = X - 11, X + 10 do for y = Y - 11, Y + 10 do tiles[#tiles + 1] = {name = "dirt-1", position = {x, y}} end end
+    s.set_tiles(tiles)"""
+
+
+def clear_ground(sc, surface, spot):
+    """Open ground around a spot on a world, so that a placement there depends on the mod alone."""
+    sc.s.lua(CLEAR_GROUND.replace("SURF", surface).replace("X", str(spot[0])).replace("Y", str(spot[1])))
+
+
+def load_harvester(sc, team, side):
+    """A chest with seven plates in the harvester's zone on the mining floor: what travels with it."""
+    return sc.s.js(f"""local ctx, home = storage.teams["{team}"], dw.harvesters.{side}.center
+        local chest = ctx.platform.mining.surface.create_entity{{name = "wooden-chest", position = {{home[1] + 3.5, home[2] + 3.5}}, force = "{team}"}}
+        chest.insert{{name = "iron-plate", count = 7}} return chest.valid""", "mdw")
+
+
+def harvesters(sc, team):
+    """Each side: whether it is out, where its gate on the world stands, where its load is and how much of it, whether
+    the mod's handle of the gate at home is a live entity, and whether the way between the two gates is linked."""
+    return sc.s.js(f"""local ctx, out = storage.teams["{team}"], {{}}
+        for _, side in ipairs({{"left", "right"}}) do
+            local h, home = ctx.harvesters[side], dw.harvesters[side].center
+            local is_out = h.deployed and h.mobile ~= nil and h.mobile.valid
+            local surface = is_out and ctx.warp.current.surface or ctx.platform.mining.surface
+            local centre = is_out and h.mobile.position or {{x = home[1], y = home[2]}}
+            local chest = surface.find_entities_filtered{{name = "wooden-chest", force = "{team}", position = {{centre.x + 3.5, centre.y + 3.5}}, radius = 0.6}}[1]
+            local way = ctx.teleporter["harvester-" .. side .. "-to-surface"]
+            out[side] = {{out = h.deployed or false, at = is_out and {{h.mobile.position.x, h.mobile.position.y}} or false, surface = surface.name,
+                plates = chest and chest.get_item_count("iron-plate") or -1, gate_handle = h.gate ~= nil and h.gate.valid,
+                linked = way ~= nil and way.from ~= nil and way.to ~= nil and way.from.valid and way.to.valid}}
+        end
+        return out""", "mdw")
+
+
+def deploy_items(sc, team, side, player="alice"):
+    """How many of the side's deploy item the player carries, cursor included."""
+    return sc.s.js(f'return game.get_player("{player}").get_item_count(storage.teams["{team}"].harvesters.{side}.mobile_name)', "mdw")
+
+
+def stand(sc, surface, x, y, player="alice"):
+    sc.s.lua(f'game.get_player("{player}").teleport({{{x}, {y}}}, game.surfaces["{surface}"])')
+    time.sleep(0.5)
+
+
+def build_from_cursor(sc, world, item, spot, player="alice"):
+    """The player stands by a spot on the world and puts an item they carry down on it, from the cursor."""
+    stand(sc, world, spot[0], spot[1] + 8, player)
+    return sc.s.js(f"""local p = game.get_player("{player}")
+        local stack = p.get_main_inventory().find_item_stack("{item}")
+        if not stack then return "the player carries no {item}" end
+        p.cursor_stack.swap_stack(stack)
+        local ok = p.can_build_from_cursor{{position = {{{spot[0]}, {spot[1]}}}}}
+        if ok then p.build_from_cursor{{position = {{{spot[0]}, {spot[1]}}}}} end
+        if p.cursor_stack.valid_for_read then p.clear_cursor() end
+        return ok""")
+
+
+def deploy(sc, team, side, world, player="alice"):
+    item = sc.s.js(f'return storage.teams["{team}"].harvesters.{side}.mobile_name', "mdw")
+    return build_from_cursor(sc, world, item, SPOTS[side], player)
+
+
+def mine(sc, team, side, where, player="alice"):
+    """The player mines a harvester's gate as a right click does: the one at home on the mining floor, standing by
+    it ("home"), or the one out on the world ("world")."""
+    if where == "home":
+        at = sc.s.js(f'local c = dw.harvesters.{side}.center return {{storage.teams["{team}"].platform.mining.surface.name, c[1], c[2] + 4}}', "mdw")
+        stand(sc, at[0], at[1], at[2], player)
+    return sc.s.js(f"""local p, ctx = game.get_player("{player}"), storage.teams["{team}"]
+        local gate = ctx.harvesters.{side}.mobile
+        if "{where}" == "home" then gate = ctx.platform.mining.surface.find_entity(dw.harvesters.{side}.name, dw.harvesters.{side}.center) end
+        if not (gate and gate.valid) then return "no gate there" end
+        return p.mine_entity(gate, true)""", "mdw")
+
+
+def f_harvester_item(sc):
+    """Mining a harvester's gate at home on the mining floor calls a deployed harvester back, and hands over nothing
+    then: the deploy item comes from that gate when the harvester is home, for taking it out. Picking the harvester
+    up on the world hands the item back."""
+    c, team = setup_team(sc, None, techs=HARVESTER_TECHS)
+    world = sc.s.state(team)["surface"]
+    clear_ground(sc, world, SPOTS["left"])
+    load_harvester(sc, team, "left")
+    sc.check("no-deploy-item-to-start-with", deploy_items(sc, team, "left") == 0, f'{deploy_items(sc, team, "left")} carried')
+
+    took = mine(sc, team, "left", "home")
+    h = harvesters(sc, team)["left"]
+    sc.check("the-gate-of-a-harvester-at-home-hands-over-the-deploy-item", took is True and deploy_items(sc, team, "left") == 1,
+             f'mined={took}, {deploy_items(sc, team, "left")} carried')
+    sc.check("the-gate-at-home-stands-again-after-mining", h["gate_handle"] is True and h["out"] is False, json.dumps(h))
+
+    placed = deploy(sc, team, "left", world)
+    time.sleep(0.5)
+    h = harvesters(sc, team)["left"]
+    sc.check("the-item-sends-the-harvester-out", placed is True and h["out"] is True and h["at"] == list(SPOTS["left"]) and h["plates"] == 7
+             and h["linked"] is True and deploy_items(sc, team, "left") == 0, f'placed={placed}, {json.dumps(h)}, {deploy_items(sc, team, "left")} carried')
+
+    called = mine(sc, team, "left", "home")
+    time.sleep(0.5)
+    h = harvesters(sc, team)["left"]
+    sc.check("mining-the-gate-at-home-calls-the-harvester-back", called is True and h["out"] is False and h["plates"] == 7, f"mined={called}, {json.dumps(h)}")
+    sc.check("calling-it-back-hands-over-no-item", deploy_items(sc, team, "left") == 0, f'{deploy_items(sc, team, "left")} carried')
+
+    again = mine(sc, team, "left", "home")
+    sc.check("the-next-click-on-the-gate-hands-the-item-over", again is True and deploy_items(sc, team, "left") == 1, f'mined={again}, {deploy_items(sc, team, "left")} carried')
+
+    placed = deploy(sc, team, "left", world)
+    time.sleep(0.5)
+    picked = mine(sc, team, "left", "world")
+    time.sleep(0.5)
+    h = harvesters(sc, team)["left"]
+    sc.check("picking-it-up-on-the-world-hands-the-item-back", placed is True and picked is True and h["out"] is False and h["plates"] == 7
+             and deploy_items(sc, team, "left") == 1, f'placed={placed}, mined={picked}, {json.dumps(h)}, {deploy_items(sc, team, "left")} carried')
+
+
 SCENARIOS = {
     "f_autodock":(f_autodock, dict(title="Default rule: dock a minute after the last member logs off")),
     "f_stay": (f_stay, dict(title="Rule 'stay': on the world until the timer runs out")),
@@ -1724,6 +1850,7 @@ SCENARIOS = {
     "f_rest": (f_rest, dict(title="Docking on request: vote, wait, pause with the members online, land back")),
     "f_pressure": (f_pressure, dict(title="Pollution pressure: a pause keeps it, a warp starts it over")),
     "f_bonus": (f_bonus, dict(title="Research that works by script is listed under the game's Bonuses window")),
+    "f_harvester_item": (f_harvester_item, dict(title="Calling a harvester home from the mining floor hands over no deploy item")),
     "f_perf_dock": (f_perf_dock, dict(title="Cost of a dock and a landing next to a normal warp, three platform sizes")),
     "f_locale_pl": (lambda sc: f_locale(sc, "pl"), dict(title="The new texts in Polish, asked of a Polish client")),
     "f_locale_ru": (lambda sc: f_locale(sc, "ru"), dict(title="The new texts in Russian, asked of a Russian client")),
