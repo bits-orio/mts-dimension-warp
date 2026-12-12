@@ -1,0 +1,9 @@
+{
+  "name": "mdw-test",
+  "version": "1.0.0",
+  "title": "MDW tests (dev only)",
+  "author": "test harness",
+  "factorio_version": "2.1",
+  "description": "Checks for dev/run-tests.sh. Its data stage changes Nauvis in the final fixes, as Alien Biomes does. Never shipped.",
+  "dependencies": ["base"]
+}
