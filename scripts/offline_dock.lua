@@ -97,7 +97,7 @@ function dw.offline.forget(ctx)
     ctx.away = nil
 end
 
-local DOCK_REASON_KEYS = {offline = "dw-gui.dock-why-offline", timer = "dw-gui.dock-why-timer"}
+local DOCK_REASON_KEYS = {offline = "dw-gui.dock-why-offline", timer = "dw-gui.dock-why-timer", rest = "dw-gui.dock-why-rest"}
 
 -- What the dock is, said first and plainly: a pause on a world that waits, or
 -- the stop before the next world.
@@ -106,14 +106,19 @@ local function dock_kind(ctx)
     return {"dw-gui.dock-held", dw.world_hold.name(ctx), dw.offline.clock(ctx.timer.warp or 0)}
 end
 
+-- A team that docked by its own vote was never away: it has no losses to hear
+-- of, only the enemies that stood on the platform.
 local function dock_losses(ctx, away)
-    local text = {"", away.lost > 0 and {"dw-gui.dock-lost", away.lost} or {"dw-gui.dock-lost-none"}}
+    local text = {""}
+    if away.reason ~= "rest" then
+        text[#text + 1] = away.lost > 0 and {"dw-gui.dock-lost", away.lost} or {"dw-gui.dock-lost-none"}
+    end
     if (away.stowaways or 0) > 0 then
         local held = dw.world_hold.world(ctx) ~= nil
-        text[#text + 1] = " "
+        if #text > 1 then text[#text + 1] = " " end
         text[#text + 1] = {held and "dw-gui.dock-stowaways-held" or "dw-gui.dock-stowaways", away.stowaways}
     end
-    return text
+    return #text > 1 and text or nil
 end
 
 --- The dock window's text: how the base came to be here, whether its world
@@ -181,6 +186,7 @@ local function can_dock(force_name, ctx)
         and not remote.call("mts-v1", "is_team_paused", force_name)
         and not dw.warp.parked_on_nauvis(force_name, ctx)
 end
+dw.offline.can_dock = can_dock   -- the same holds for a dock the team asks for (scripts/rest_dock.lua)
 
 local function count_down(force_name, ctx, away)
     if dw.offline.rule(ctx) ~= "dock" or not can_dock(force_name, ctx) then

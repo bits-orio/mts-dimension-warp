@@ -98,6 +98,9 @@ local function get_warp_frame(player)
         index = manualwarpflow.get_index_in_parent() + 1, tooltip = {"dw-gui.offline-rule-tooltip"}}
     local destination_flow = warp_frame.destination_flow or warp_frame.add{type = "flow", name = "destination_flow", direction = "horizontal"}
     local warp_button = warp_frame.warp_button or warp_frame.add{type="button", name="warp_button", caption={"dw-gui.warp-button"}, style = "confirm_button"}
+    -- Docking on request (scripts/rest_dock.lua), under the warp button, also in a frame an older version built.
+    local dock_button = warp_frame.dock_button or warp_frame.add{type = "button", name = "dock_button",
+        caption = {"dw-gui.dock-button"}, tooltip = {"dw-gui.dock-button-tooltip"}}
 
     -- preferred destination selector buttons
     local preferred_dest_label = destination_flow.label or destination_flow.add{type="label", name="label", caption={"dw-gui.preferred-destination"}}
@@ -139,6 +142,7 @@ local function get_warp_frame(player)
         or {"dw-gui.offline-rule-dock", dw.offline.clock(dw.offline.dock_delay(ctx))}
     destination_flow.visible = selector_shown
     warp_button.visible = ctx.timer.active
+    dock_button.visible = dw.rest.available(player.force.name, ctx)
 
     return warp_frame
 end
@@ -212,6 +216,26 @@ dw.gui.get_container_frame = get_container_frame
 -- Single global handler: iterate connected players and refresh each one's vote
 -- button against their OWN team's ctx.votes/timer. Non-team players have no warp
 -- frame (get_warp_frame returns it hidden, without a warp_button), so skip them.
+-- The Dock button (scripts/rest_dock.lua): a vote like the warp vote, then the
+-- countdown to the docking bay.
+local function refresh_dock_button(button, player, ctx)
+    local force_name = player.force.name
+    button.visible = dw.rest.available(force_name, ctx)
+    if not button.visible then return end
+    local votes, needed = dw.rest.tally(force_name, ctx)
+    local left, voted = dw.rest.countdown(ctx), dw.rest.has_voted(player, ctx)
+    if left then
+        button.caption = {"dw-gui.dock-button-docking", dw.offline.clock(left)}
+    elseif voted then
+        button.caption = {"dw-gui.dock-button-wait", votes, needed}
+    elseif votes > 0 then
+        button.caption = {"dw-gui.dock-button-vote", votes, needed}
+    else
+        button.caption = {"dw-gui.dock-button"}
+    end
+    button.enabled = not left and not voted
+end
+
 local function update_manual_warp_button()
     for _, player in pairs(game.connected_players) do
         local ctx = ctx_for_player(player)
@@ -220,6 +244,7 @@ local function update_manual_warp_button()
         local frame = get_warp_frame(player)
         local button = frame.warp_button
         button.visible = ctx.timer.active
+        refresh_dock_button(frame.dock_button, player, ctx)
 
         -- Docked (#3a): the base is parked in space and frozen. The only way out
         -- is the dock-resume prompt, so the regular warp vote button is shown but
@@ -297,6 +322,11 @@ local function warp_frame_click(event)
             ctx.votes.players[event.player_index] = true
             update_manual_warp_button()
         end
+    end
+
+    if button.name == "dock_button" then
+        local ctx = ctx_for_player(player)
+        if ctx and dw.rest.vote(player, player.force.name, ctx) then update_manual_warp_button() end
     end
 
     if button.name == "dw_dock_resume" then

@@ -180,6 +180,7 @@ require "scripts.scenario.victory"
 
 require "scripts.warp"
 require "scripts.offline_dock"
+require "scripts.rest_dock"
 require "scripts.dock_spoilage"
 require "scripts.dock_freeze"
 require "scripts.world_hold"

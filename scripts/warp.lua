@@ -146,9 +146,10 @@ local function reset_timer_vote(ctx)
     ctx.warp.time = game.tick
     dw.forced_attack.restart(ctx)   -- the forced attacks keep time with the stay on a world
 
-    -- reset warp votes
+    -- reset warp votes, and a vote to dock: it was about the world just left
     ctx.votes.count = 0
     ctx.votes.players = {}
+    dw.rest.clear(ctx)
 
 end
 
@@ -208,8 +209,11 @@ end
 --   "timer" (the warp timer ran out with nobody online) or nil: a warp that
 --       waits. The old world is retired and the real destination is DEFERRED
 --       (ctx.warp.pending_destination) until the team resumes.
---   "offline" (the team's offline rule): a pause. The old world is held
+--   "offline" (the team's offline rule) or "rest" (the team's own vote,
+--       scripts/rest_dock.lua): a pause. The old world is held
 --       (scripts/world_hold.lua) and resuming lands the base back on it.
+local PAUSES = {offline = true, rest = true}
+
 local function depart_to_dock(force_name, ctx, target, reason)
     dw.diag("depart_to_dock[%s]: ENTER deferred_target=%s from=%s",
         force_name, tostring(target), dw.diag_surface(ctx.warp.current.surface))
@@ -233,7 +237,7 @@ local function depart_to_dock(force_name, ctx, target, reason)
         return
     end
 
-    if reason == "offline" then dw.world_hold.keep(ctx) end   -- before the clone: nobody is left behind on a held world
+    if PAUSES[reason] then dw.world_hold.keep(ctx) end   -- before the clone: nobody is left behind on a held world
     ctx.warp.status = defines.warp.warping
     dw.teleport_platform(force_name, ctx)            -- clone the base: old world -> dock
     dw.update_surfaces_properties(force_name, ctx)   -- retire the old world unless held (resets status to awaiting)
@@ -272,6 +276,13 @@ dw.warp.depart_to_dock = depart_to_dock
 function dw.warp.dock_offline(force_name, ctx)
     dw.diag("dock_offline[%s]: team offline -> DEPART TO DOCK, world held", force_name)
     depart_to_dock(force_name, ctx, nil, "offline")
+end
+
+-- The team's own request (scripts/rest_dock.lua): the same pause, with its
+-- members online and along for the ride.
+function dw.warp.dock_rest(force_name, ctx)
+    dw.diag("dock_rest[%s]: team voted to dock -> DEPART TO DOCK, world held", force_name)
+    depart_to_dock(force_name, ctx, nil, "rest")
 end
 
 -- Relink the warp-SIDE stair/gate handles after an Arrive: the platform clone

@@ -1569,6 +1569,89 @@ def f_pressure(sc):
              f"docked with {json.dumps(p5)}, landed on warp {st['number']} with {json.dumps(p6)}")
 
 
+def rest(sc, team):
+    """The team's vote to dock on request (scripts/rest_dock.lua)."""
+    return sc.s.js(f'''local t = storage.teams["{team}"] local votes, needed = dw.rest.tally("{team}", t)
+        return {{open = t.rest ~= nil, votes = votes, needed = needed, left = t.rest and t.rest.left or false,
+                 available = dw.rest.available("{team}", t)}}''', "mdw")
+
+
+def press_dock(sc, c, team):
+    """Clicks the Dock button of the warp panel; returns the height it was found at, or None. The button is the
+    last thing in the panel, right under the Warp button, and the panel's height depends on the rows a player
+    shows: so it is looked for from below, where a miss lands on the ground and does nothing."""
+    for y in range(420, 150, -10):
+        c.click(60, y); time.sleep(0.7)
+        if rest(sc, team)["votes"] >= 1:
+            return y
+    return None
+
+
+def vote_to_dock(sc, team, player):
+    """A member's vote, cast the way the button casts it."""
+    return sc.s.lua(f'''local p = game.get_player("{player}")
+        local ok = dw.rest.vote(p, "{team}", storage.teams["{team}"]) dw.gui.update_manual_warp_button() rcon.print(tostring(ok))''', "mdw")
+
+
+def f_rest(sc):
+    """Docking on request: the members vote with the Dock button, the base docks after the wait of a manual warp, its
+    world is held, the members stay online in the bay, and Resume lands the base back on the same world."""
+    c, team = setup_team(sc, "starter")
+    sc.s.lua('dw.gui.get_warp_frame(game.get_player("alice")).visible = true', "mdw")
+    time.sleep(1.5)
+    r0 = rest(sc, team)
+    sc.check("dock-on-request-is-offered-once-the-clock-is-armed", r0["available"] is True and r0["open"] is False, json.dumps(r0))
+    c.shot(os.path.join(scn.RESULTS, f"{sc.name}-panel.png"))
+
+    # one member, standing off the platform: the vote stands at once
+    sc.s.lua('game.get_player("alice").teleport({45, 40})')
+    time.sleep(1)
+    world, t0 = sc.s.state(team), sc.s.state(team)["tick"]
+    found = press_dock(sc, c, team)
+    sc.check("the-dock-button-casts-the-vote", found is not None, f"button found at y={found}")
+    time.sleep(1.2)
+    r1 = rest(sc, team)
+    sc.check("the-wait-is-that-of-a-manual-warp", r1["votes"] == 1 and r1["needed"] == 1 and r1["left"] and 5 <= r1["left"] <= world["timer"]["manual_warp"],
+             f'{json.dumps(r1)}; a manual warp would take {world["timer"]["manual_warp"]} s')
+    c.shot(os.path.join(scn.RESULTS, f"{sc.name}-voted.png"))
+    st = wait_docked(sc, team, 40)
+    waited = (st["tick"] - t0) / 60
+    sc.check("docks-after-that-wait", world["timer"]["manual_warp"] - 2 <= waited <= world["timer"]["manual_warp"] + 22, f"docked {waited:.1f} game seconds after the first click")
+    sc.check("docking-on-request-is-a-pause", st["number"] == world["number"] and st["held"] == world["surface"] and st["paused"] is True and st["online"] is True,
+             f'warp number {st["number"]}, held: {st["held"]}, paused={st["paused"]}, online={st["online"]}')
+    a, me = away(sc, team), inventory(sc)
+    sc.check("away-record-says-rest", bool(a) and a.get("reason") == "rest", json.dumps(a))
+    sc.check("a-member-off-the-platform-comes-along", me["surface"] == st["surface"] and abs(me["x"]) < 13 and abs(me["y"]) < 13,
+             f'was at (45, 40) on {world["surface"]}, now at ({me["x"]:.0f}, {me["y"]:.0f}) on {me["surface"]}')
+    r2 = rest(sc, team)
+    sc.check("the-vote-is-over-once-docked", r2["open"] is False and r2["available"] is False, json.dumps(r2))
+    time.sleep(2)
+    keys = prompt_keys(sc)
+    c.shot(os.path.join(scn.RESULTS, f"{sc.name}-docked.png"))
+    sc.check("dock-window-says-the-team-chose-it", bool(keys) and {"dw-gui.dock-why-rest", "dw-gui.dock-held", "dw-gui.dock-safe-held"} <= set(keys)
+             and "dw-gui.dock-lost-none" not in keys, json.dumps(keys))
+    timer0 = sc.s.state(team)["timer"]["warp"]
+    time.sleep(6)
+    sc.check("the-warp-timer-stands-still-in-the-dock", sc.s.state(team)["timer"]["warp"] == timer0, f'{timer0} s -> {sc.s.state(team)["timer"]["warp"]} s over 6 s')
+    resume_here(sc, c, team, tag="rest")
+    r3 = rest(sc, team)
+    sc.check("dock-on-request-is-offered-again-after-landing", r3["available"] is True and r3["open"] is False, json.dumps(r3))
+
+    # two members: one vote is not enough, and both wait in the bay
+    bob = sc.join("bob")
+    join_team(sc, c, bob)
+    time.sleep(2.5)
+    vote_to_dock(sc, team, "alice")
+    time.sleep(13)
+    r4, st4 = rest(sc, team), sc.s.state(team)
+    sc.check("one-vote-of-two-docks-nobody", r4["votes"] == 1 and r4["needed"] == 2 and r4["left"] is False and st4["docked"] is False, f'{json.dumps(r4)}, docked={st4["docked"]}')
+    vote_to_dock(sc, team, "bob")
+    st5 = wait_docked(sc, team, 40)
+    where = sc.s.js('local out = {} for _, n in ipairs({"alice", "bob"}) do out[n] = game.get_player(n).physical_surface.name end return out')
+    sc.check("both-members-wait-in-the-bay", st5["online"] is True and where == {"alice": st5["surface"], "bob": st5["surface"]}, json.dumps(where))
+    resume_here(sc, c, team, tag="rest-two")
+
+
 SCENARIOS = {
     "f_autodock": (f_autodock, dict(title="Default rule: dock a minute after the last member logs off")),
     "f_stay": (f_stay, dict(title="Rule 'stay': on the world until the timer runs out")),
@@ -1593,6 +1676,7 @@ SCENARIOS = {
     "f_perf_hold": (f_perf_hold, dict(title="Cost of holding a large world")),
     "f_way_up": (f_way_up, dict(title="While docked, the way up from a floor leads to the dock, never to the held world")),
     "f_attack_beat": (f_attack_beat, dict(title="A pause never brings a forced attack forward")),
+    "f_rest": (f_rest, dict(title="Docking on request: vote, wait, pause with the members online, land back")),
     "f_pressure": (f_pressure, dict(title="Pollution pressure: a pause keeps it, a warp starts it over")),
     "f_perf_dock": (f_perf_dock, dict(title="Cost of a dock and a landing next to a normal warp, three platform sizes")),
     "f_locale_pl": (lambda sc: f_locale(sc, "pl"), dict(title="The new texts in Polish, asked of a Polish client")),
