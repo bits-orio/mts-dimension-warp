@@ -370,51 +370,12 @@ local function recall_harvester(force_name, ctx, side)
 end
 dw.platforms.recall_harvester = recall_harvester
 
-local function harvester_placed(event)
-    local harvester_grid = event.entity
-    if utils.is_nil_or_invalid(harvester_grid) then return end
-    if not string.match(harvester_grid.name, "harvester%-%a+%-grid%-%d") then return end
-
-    -- Resolve the owning team from the surface; the grid may only be placed on
-    -- that team's WARP surface (role 'surface'). A nil ctx is rejected.
-    local owner = dw.surface_owner(harvester_grid.surface.index)
-    local ctx = owner and dw.warp_ctx(owner) or nil
-    if not utils.entity_built_surface_check(event, ctx, "surface", "dw-messages.cannot-build-harvester") then return end
-    local force_name = owner
+-- Sends the side's harvester out to the team's world, centred on position:
+-- what stands in its zone on the mining floor moves there, and a gate and a
+-- pole on the spot link the two. The caller has checked that it may stand there.
+local function deploy_harvester(force_name, ctx, side, position)
     local force = game.forces[force_name]
-
-    local position = event.entity.position
     local surface = ctx.warp.current.surface
-    local side = string.match(harvester_grid.name, "harvester%-(%a+)%-grid%-%d")
-
-    -- Deploying clones machinery from the MINING dimension platform; without it
-    -- there's nothing to deploy. Return the item instead of nil-derefing it later
-    -- (spill BEFORE destroying the grid so the item handle is still valid).
-    if not (ctx.platform.mining.surface and ctx.platform.mining.surface.valid) then
-        utils.spill_or_return_item(event)
-        harvester_grid.destroy()
-        return
-    end
-
-    -- check area before anything else
-    local check_area = math2d.bounding_box.create_from_centre(position, ctx.harvesters[side].size)
-    if utils.check_deployable_collision(ctx, check_area, defines.deployable_collision_source[side .. "_harvester"]) then
-        utils.spill_or_return_item(event)
-        utils.create_flying_text{
-            position = harvester_grid.position,
-            surface = harvester_grid.surface,
-            text = {"dw-messages.harvester-deployable-collision"},
-            color = util.color(defines.hexcolor.orangered.. 'd9')
-        }
-        harvester_grid.destroy()
-        return
-    end
-
-    harvester_grid.destroy()
-
-    if ctx.harvesters[side].deployed then return end
-
-    -- if we are here, all lights are green to deploy a harvester
     local harvester = surface.create_entity{
         name = dw.harvesters[side].mobile_name,
         position = position,
@@ -483,6 +444,68 @@ local function harvester_placed(event)
     utils.link_cables(ctx.harvesters[side].mobile, ctx.harvesters[side].gate, defines.wire_connectors.logic)
     utils.link_gates(ctx, "harvester-" .. side .. "-to-surface", "surface-to-harvester-" .. side, ctx.harvesters[side].gate, ctx.harvesters[side].mobile)
     link_harvester_pipe_chest(force_name, ctx, side)
+end
+
+--- Sends a harvester back out to where it stood: the base has landed again on
+--- the world it left for a pause. False when it cannot stand there now, and it
+--- stays home.
+function dw.platforms.redeploy_harvester(force_name, ctx, side, position)
+    local harvester = ctx.harvesters[side]
+    local mining, surface = ctx.platform.mining.surface, ctx.warp.current.surface
+    if harvester.deployed or not (mining and mining.valid) then return false end
+    local box = math2d.bounding_box.create_from_centre(position, harvester.size)
+    local source = defines.deployable_collision_source[side .. "_harvester"]
+    if utils.check_deployable_collision(ctx, box, source) then return false end
+    -- the grid a member places it with: what would stop them stops this too
+    if not surface.can_place_entity{name = harvester.mobile_name, position = position, force = force_name} then
+        return false
+    end
+    deploy_harvester(force_name, ctx, side, position)
+    return true
+end
+
+local function harvester_placed(event)
+    local harvester_grid = event.entity
+    if utils.is_nil_or_invalid(harvester_grid) then return end
+    if not string.match(harvester_grid.name, "harvester%-%a+%-grid%-%d") then return end
+
+    -- Resolve the owning team from the surface; the grid may only be placed on
+    -- that team's WARP surface (role 'surface'). A nil ctx is rejected.
+    local owner = dw.surface_owner(harvester_grid.surface.index)
+    local ctx = owner and dw.warp_ctx(owner) or nil
+    if not utils.entity_built_surface_check(event, ctx, "surface", "dw-messages.cannot-build-harvester") then return end
+    local force_name = owner
+
+    local position = event.entity.position
+    local side = string.match(harvester_grid.name, "harvester%-(%a+)%-grid%-%d")
+
+    -- Deploying clones machinery from the MINING dimension platform; without it
+    -- there's nothing to deploy. Return the item instead of nil-derefing it later
+    -- (spill BEFORE destroying the grid so the item handle is still valid).
+    if not (ctx.platform.mining.surface and ctx.platform.mining.surface.valid) then
+        utils.spill_or_return_item(event)
+        harvester_grid.destroy()
+        return
+    end
+
+    -- check area before anything else
+    local check_area = math2d.bounding_box.create_from_centre(position, ctx.harvesters[side].size)
+    if utils.check_deployable_collision(ctx, check_area, defines.deployable_collision_source[side .. "_harvester"]) then
+        utils.spill_or_return_item(event)
+        utils.create_flying_text{
+            position = harvester_grid.position,
+            surface = harvester_grid.surface,
+            text = {"dw-messages.harvester-deployable-collision"},
+            color = util.color(defines.hexcolor.orangered.. 'd9')
+        }
+        harvester_grid.destroy()
+        return
+    end
+
+    harvester_grid.destroy()
+
+    if ctx.harvesters[side].deployed then return end
+    deploy_harvester(force_name, ctx, side, position)
 end
 
 -- What mining a harvester's gate hands over: the team's deploy item of its

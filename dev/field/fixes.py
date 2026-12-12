@@ -1698,10 +1698,11 @@ def f_bonus(sc):
 
 
 # ---------------------------------------------------------------------------------------------
-# Harvesters: what the deploy item is for
+# Harvesters and the mobile gate: what the deploy item is for, and what stands on a world through a pause
 HARVESTER_TECHS = ("warp-generator-1", "warp-platform-size-1", "factory-platform", "mining-platform", "mining-platform-upgrade-1",
                    "electrified-ground", "dimension-harvester-left-1", "dimension-harvester-right-1")
 SPOTS = {"left": (-40, 0), "right": (40, 0)}     # on the world, a harvester's width clear of the platform
+GATE_SPOT = (0, 40.5)                            # where the game puts a mobile gate built at (0, 40)
 CLEAR_GROUND = """local s = game.surfaces["SURF"]
     s.request_to_generate_chunks({X, Y}, 2) s.force_generate_chunk_requests()
     for _, e in pairs(s.find_entities_filtered{area = {{X - 11, Y - 11}, {X + 11, Y + 11}}}) do
@@ -1783,6 +1784,21 @@ def mine(sc, team, side, where, player="alice"):
         return p.mine_entity(gate, true)""", "mdw")
 
 
+def mobile_gate(sc, team):
+    """The team's mobile gate: set up or not, where, how many chests, loaders and pipes stand by it, and whether the
+    way from the warp gate leads to it."""
+    return sc.s.js(f"""local ctx = storage.teams["{team}"] local gate, spot = ctx.warpgate.mobile_gate, dw.gate.mobile_gate_spot(ctx)
+        local parts = 0
+        if spot then
+            for _, e in pairs(gate.surface.find_entities_filtered{{force = "{team}", area = {{{{spot.x - 5, spot.y - 0.5}}, {{spot.x + 5, spot.y + 1.5}}}}}}) do
+                if e ~= gate and e.type ~= "character" and e.type ~= "electric-pole" then parts = parts + 1 end
+            end
+        end
+        local way = ctx.teleporter["warp-gate-to-surface"]
+        return {{set_up = spot ~= nil, at = spot and {{spot.x, spot.y}} or false, surface = (gate ~= nil and gate.valid) and gate.surface.name or false,
+                 parts = parts, linked = way ~= nil and way.from ~= nil and way.to ~= nil and way.from.valid and way.to.valid and way.to == gate}}""", "mdw")
+
+
 def f_harvester_item(sc):
     """Mining a harvester's gate at home on the mining floor calls a deployed harvester back, and hands over nothing
     then: the deploy item comes from that gate when the harvester is home, for taking it out. Picking the harvester
@@ -1823,6 +1839,60 @@ def f_harvester_item(sc):
              and deploy_items(sc, team, "left") == 1, f'placed={placed}, mined={picked}, {json.dumps(h)}, {deploy_items(sc, team, "left")} carried')
 
 
+def f_harvester_dock(sc):
+    """A base that pauses in the docking bay comes back to its world as it left it. Both harvesters and the mobile
+    gate go home for the dock; after the landing they stand where they stood, with their load. A warp is no pause:
+    after it they are home, as ever."""
+    c, team = setup_team(sc, None, techs=HARVESTER_TECHS + ("dw-warp-gate-1",))
+    world = sc.s.state(team)["surface"]
+    for spot in list(SPOTS.values()) + [GATE_SPOT]:
+        clear_ground(sc, world, spot)
+    gate_item = sc.s.js(f'return storage.teams["{team}"].warpgate.mobile_type', "mdw")
+    sc.s.lua(f"""local p, ctx = game.get_player("alice"), storage.teams["{team}"]
+        p.insert{{name = ctx.harvesters.left.mobile_name, count = 1}} p.insert{{name = ctx.harvesters.right.mobile_name, count = 1}}
+        p.insert{{name = ctx.warpgate.mobile_type, count = 1}}""", "mdw")
+    out = {}
+    for side in SPOTS:
+        load_harvester(sc, team, side)
+        out[side] = deploy(sc, team, side, world)
+    out["gate"] = build_from_cursor(sc, world, gate_item, GATE_SPOT)
+    time.sleep(1)
+    h1, g1 = harvesters(sc, team), mobile_gate(sc, team)
+    sc.check("both-harvesters-stand-on-the-world-with-their-load", all(out[s] is True and h1[s]["out"] is True and h1[s]["at"] == list(SPOTS[s])
+             and h1[s]["surface"] == world and h1[s]["plates"] == 7 and h1[s]["linked"] is True for s in SPOTS), f"placed={json.dumps(out)}, {json.dumps(h1)}")
+    sc.check("the-mobile-gate-is-set-up-on-the-world", out["gate"] is True and g1["set_up"] is True and g1["at"] == list(GATE_SPOT) and g1["surface"] == world
+             and g1["parts"] >= 3 and g1["linked"] is True, json.dumps(g1))
+
+    stand(sc, world, 0, 0)
+    before = sc.s.state(team)
+    vote_to_dock(sc, team, "alice")
+    st = wait_docked(sc, team, 60)
+    h2, g2 = harvesters(sc, team), mobile_gate(sc, team)
+    kept = sc.s.js(f'local d = storage.teams["{team}"].warp.held.deployed return d and {{left = d.left or false, right = d.right or false, gate = d.gate or false}} or false', "mdw")
+    sc.check("the-dock-is-a-pause-with-its-world-held", st["held"] == world and st["number"] == before["number"], f'held={st["held"]}, warp {st["number"]}')
+    sc.check("docked-the-harvesters-are-home-with-their-load", all(h2[s]["out"] is False and h2[s]["surface"] != world and h2[s]["plates"] == 7 for s in SPOTS), json.dumps(h2))
+    sc.check("docked-the-mobile-gate-is-stowed", g2["set_up"] is False, json.dumps(g2))
+    sc.check("the-pause-keeps-where-each-stood", bool(kept) and all(kept[k] and [kept[k]["x"], kept[k]["y"]] == list(spot)
+             for k, spot in list(SPOTS.items()) + [("gate", GATE_SPOT)]), json.dumps(kept))
+
+    resume_here(sc, c, team, tag="pause")
+    time.sleep(1)
+    h3, g3 = harvesters(sc, team), mobile_gate(sc, team)
+    sc.check("landed-the-harvesters-stand-where-they-stood-with-their-load", h3 == h1, f"before the dock {json.dumps(h1)}, after the landing {json.dumps(h3)}")
+    sc.check("landed-the-mobile-gate-stands-where-it-stood", g3 == g1, f"before the dock {json.dumps(g1)}, after the landing {json.dumps(g3)}")
+    stand(sc, world, SPOTS["left"][0], SPOTS["left"][1] + 9)
+    time.sleep(1)
+    c.shot(os.path.join(scn.RESULTS, f"{sc.name}-landed.png"))
+
+    stand(sc, world, 0, 0)
+    sc.s.lua(f'storage.teams["{team}"].timer.warp = 3', "mdw")
+    sc.s.wait(lambda: sc.s.state(team)["number"] > before["number"], 60, what="the warp")
+    time.sleep(2)
+    h4, g4 = harvesters(sc, team), mobile_gate(sc, team)
+    sc.check("after-a-warp-the-harvesters-are-home", all(h4[s]["out"] is False and h4[s]["plates"] == 7 for s in SPOTS), json.dumps(h4))
+    sc.check("after-a-warp-the-mobile-gate-waits-by-the-warp-gate", g4["set_up"] is False and g4["surface"] == sc.s.state(team)["surface"], json.dumps(g4))
+
+
 SCENARIOS = {
     "f_autodock":(f_autodock, dict(title="Default rule: dock a minute after the last member logs off")),
     "f_stay": (f_stay, dict(title="Rule 'stay': on the world until the timer runs out")),
@@ -1851,6 +1921,7 @@ SCENARIOS = {
     "f_pressure": (f_pressure, dict(title="Pollution pressure: a pause keeps it, a warp starts it over")),
     "f_bonus": (f_bonus, dict(title="Research that works by script is listed under the game's Bonuses window")),
     "f_harvester_item": (f_harvester_item, dict(title="Calling a harvester home from the mining floor hands over no deploy item")),
+    "f_harvester_dock": (f_harvester_dock, dict(title="A pause puts both harvesters and the mobile gate back where they stood")),
     "f_perf_dock": (f_perf_dock, dict(title="Cost of a dock and a landing next to a normal warp, three platform sizes")),
     "f_locale_pl": (lambda sc: f_locale(sc, "pl"), dict(title="The new texts in Polish, asked of a Polish client")),
     "f_locale_ru": (lambda sc: f_locale(sc, "ru"), dict(title="The new texts in Russian, asked of a Russian client")),

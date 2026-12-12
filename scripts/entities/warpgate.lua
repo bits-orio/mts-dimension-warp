@@ -516,6 +516,27 @@ local function mobile_gate_placed(event)
     link_warp_gate(force_name, ctx, mobile_chests, mobile_loaders, mobile_pipes)
 end
 
+--- Where the team's mobile gate is set up, with its chests, loaders and pipes,
+--- or nil: a gate still at its place by the warp gate, or carried, is not.
+function dw.gate.mobile_gate_spot(ctx)
+    local gate = ctx.warpgate.mobile_gate
+    if not (gate and gate.valid) then return nil end
+    if not gate.surface.find_entity("dw-hidden-gate-pole", gate.position) then return nil end
+    return gate.position
+end
+
+--- Sets the mobile gate up at position on the team's world, as a member
+--- placing it there would. False when it cannot stand there.
+function dw.gate.place_mobile_gate(force_name, ctx, position)
+    local surface = ctx.warp.current.surface
+    local name = ctx.warpgate.mobile_type
+    if not surface.can_place_entity{name = name, position = position, force = force_name} then return false end
+    local gate = surface.create_entity{name = name, position = position, force = force_name}
+    if not gate then return false end
+    mobile_gate_placed({entity = gate})
+    return dw.gate.mobile_gate_spot(ctx) ~= nil
+end
+
 dw.register_event(defines.events.on_research_finished, gate_research)
 
 dw.register_event(defines.events.on_built_entity, mobile_gate_placed)

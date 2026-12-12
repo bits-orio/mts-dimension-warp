@@ -194,12 +194,32 @@ end
 -- deployed would be destroyed and leave ctx.harvesters pointing at dead entities.
 -- Every departure runs this: the online warp, the dock departure and the dock's
 -- forced warp-out. ctx.warp.current must still be the world being left.
+-- Returns where each stood, {gate = position, left = position, right = position},
+-- for a departure that comes back (unpack_deployables).
 local function pack_deployables(force_name, ctx)
+    local stood = {gate = dw.gate.mobile_gate_spot(ctx)}
     if ctx.warpgate.mobile_gate then
         ctx.warpgate.mobile_gate.destroy{raise_destroy=true}
     end
-    dw.platforms.recall_harvester(force_name, ctx, "left")
-    dw.platforms.recall_harvester(force_name, ctx, "right")
+    stood.left = dw.platforms.recall_harvester(force_name, ctx, "left")
+    stood.right = dw.platforms.recall_harvester(force_name, ctx, "right")
+    return stood
+end
+
+-- The base is back on the world it left for a pause: the harvesters and the
+-- mobile gate go out again to where they stood. One that cannot stand there
+-- now stays home.
+local function unpack_deployables(force_name, ctx, stood)
+    for _, side in pairs({"left", "right"}) do
+        if stood[side] then
+            local out = dw.platforms.redeploy_harvester(force_name, ctx, side, stood[side])
+            dw.diag("unpack_deployables[%s]: %s harvester back out=%s", force_name, side, tostring(out))
+        end
+    end
+    if stood.gate then
+        local out = dw.gate.place_mobile_gate(force_name, ctx, stood.gate)
+        dw.diag("unpack_deployables[%s]: mobile gate back out=%s", force_name, tostring(out))
+    end
 end
 
 -- Park the platform on its on-demand safe dock surface (ADR-0006). Mirrors
@@ -228,7 +248,7 @@ local function depart_to_dock(force_name, ctx, target, reason)
     -- destroy a deployed harvester and leave ctx.harvesters[side] pointing at dead
     -- entities. ctx.warp.current is still the old world here (generate_dock_surface
     -- advances it below), so recall reads the correct surface.
-    pack_deployables(force_name, ctx)
+    local stood = pack_deployables(force_name, ctx)
 
     if not dw.generate_dock_surface(force_name, ctx) then
         dw.diag("depart_to_dock[%s]: generate_dock_surface=false -> rollback", force_name)
@@ -237,7 +257,7 @@ local function depart_to_dock(force_name, ctx, target, reason)
         return
     end
 
-    if PAUSES[reason] then dw.world_hold.keep(ctx) end   -- before the clone: nobody is left behind on a held world
+    if PAUSES[reason] then dw.world_hold.keep(ctx, stood) end   -- before the clone: nobody is left behind on a held world
     ctx.warp.status = defines.warp.warping
     dw.teleport_platform(force_name, ctx)            -- clone the base: old world -> dock
     dw.update_surfaces_properties(force_name, ctx)   -- retire the old world unless held (resets status to awaiting)
@@ -568,6 +588,7 @@ local function leave_dock(force_name, ctx, force)
     -- anything deployed on the dock while resuming stands on the surface the
     -- move retires, as on any other departure
     pack_deployables(force_name, ctx)
+    local stood = ctx.warp.held and ctx.warp.held.deployed
     local world_name = dw.world_hold.name(ctx)
     local landed = land_on_held_world(force_name, ctx)
     if not landed and not warp_out_of_dock(force_name, ctx) then
@@ -593,6 +614,12 @@ local function leave_dock(force_name, ctx, force)
     -- warp-side stairs/gate so aux infra survives the dock exit.
     dw.update_warp_platform_size(force_name, ctx)
     post_arrive_reinit(force_name, ctx)
+    -- Last, with the base linked up again. Guarded: the base has landed, and
+    -- nothing here may undo that.
+    if landed and stood then
+        local ok, err = pcall(unpack_deployables, force_name, ctx, stood)
+        if not ok then log("leave_dock: putting the deployables back failed for " .. force_name .. ": " .. tostring(err)) end
+    end
     if landed and force and force.valid then
         force.print({"dw-messages.dock-landed", world_name, dw.offline.clock(ctx.timer.warp or 0)})
     end

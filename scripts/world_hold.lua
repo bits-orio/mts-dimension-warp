@@ -25,7 +25,11 @@
 --                     since = tick, name = the name it showed before,
 --                     attack_in = ticks that were left to the next forced attack,
 --                     pollution = {{x, y, amount}, ...}, evolution = {part = factor},
---                     daytime, freeze_daytime, left_off = {entities} }
+--                     daytime, freeze_daytime, left_off = {entities},
+--                     deployed = where the mobile gate and the harvesters stood,
+--                                {gate, left, right = position}: scripts/warp.lua
+--                                brings them home for the dock and sends them
+--                                back out after the landing }
 --
 -- None of this may stop a base from docking or from coming back: a failure in
 -- here is logged and the move carries on.
@@ -171,9 +175,10 @@ local function guarded(what, force_name, fn, ...)
 end
 
 --- The base is about to dock under the offline rule: the world it is leaving
---- (ctx.warp.previous at this point) is kept instead of retired.
-function dw.world_hold.keep(ctx)
-    ctx.warp.held = {world = ctx.warp.previous, since = game.tick}
+--- (ctx.warp.previous at this point) is kept instead of retired. deployed is
+--- where its mobile gate and harvesters stood on it.
+function dw.world_hold.keep(ctx, deployed)
+    ctx.warp.held = {world = ctx.warp.previous, since = game.tick, deployed = deployed}
 end
 
 --- The platform is on the dock: hold the world as it is now.
