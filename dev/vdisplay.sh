@@ -57,7 +57,8 @@ vdisplay_watch() {
 s = [socket.socket() for _ in range(2)]
 for x in s: x.bind(("127.0.0.1", 0))
 print(*(x.getsockname()[1] for x in s))')
-  nohup "${X11VNC:-x11vnc}" -display "$(cat "$dir/display")" -localhost -shared -forever -nopw -quiet \
+  # x11vnc exits at once when it sees a Wayland session, even for an X display.
+  nohup env -u WAYLAND_DISPLAY "${X11VNC:-x11vnc}" -display "$(cat "$dir/display")" -localhost -shared -forever -nopw -quiet \
     -rfbport "$vnc" "${ro[@]}" > "$dir/x11vnc.log" 2>&1 &
   echo $! > "$dir/x11vnc.pid"
   nohup "${WEBSOCKIFY:-websockify}" --web "${NOVNC_DIR:-/usr/share/novnc}" "127.0.0.1:$web" "127.0.0.1:$vnc" \
