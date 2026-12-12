@@ -268,8 +268,12 @@ def f_floor(sc):
 
 
 def remaining(sc, team):
-    """Ticks until spoiling for the test items, wherever they are on the team's surfaces."""
+    """Ticks until spoiling for the test items, wherever they are on the team's surfaces, and the spare time the
+    stacks of a frozen base carry at that moment (scripts/dock_spoilage.lua): half a minute right after a top-up,
+    less every tick since."""
     return sc.s.js(f"""local out = {{chest = {{}}, belt = {{}}, hand = {{}}, ground = {{}}, enemies = 0}}
+        local hold = storage.teams["{team}"].warp.spoil_hold
+        out.spare = hold and math.max(0, 1800 - (game.tick - hold.last)) or 0
         local function left(stack) return stack.spoil_tick - game.tick end
         for _, name in ipairs(remote.call("mts-v1", "list_team_surfaces", "{team}")) do
             local s = game.surfaces[name]
@@ -287,7 +291,7 @@ def remaining(sc, team):
             for _, g in pairs(s.find_entities_filtered{{type = "item-entity"}}) do
                 if g.stack.valid_for_read and g.stack.spoil_tick > 0 then out.ground[#out.ground + 1] = left(g.stack) end
             end
-        end return out""")
+        end return out""", "mdw")
 
 
 def f_eggs(sc):
@@ -679,9 +683,12 @@ def egg_chest(sc, team, spoiled=0.93):
 
 
 def held(at_dock, later):
-    """True when no test item in the chest has lost time since the base docked. A frozen stack carries up to
-    half a minute of spare time (1800 ticks), most of it right after docking and after each top-up."""
-    return all(at_dock["chest"][n] - 1860 <= later["chest"].get(n, -1) <= at_dock["chest"][n] + 60 for n in at_dock["chest"])
+    """True when no test item in the chest has lost or gained time since the base docked. A frozen stack carries
+    up to half a minute of spare time, which runs down until the next top-up: each reading is taken without the
+    spare time of its own moment, so it does not matter when between two top-ups it was made."""
+    def own(reading, name):
+        return reading["chest"].get(name, -10 ** 9) - reading["spare"]
+    return all(abs(own(later, n) - own(at_dock, n)) <= 60 for n in at_dock["chest"])
 
 
 def f_two_docked(sc):
