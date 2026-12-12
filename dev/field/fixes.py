@@ -1669,7 +1669,7 @@ SCENARIOS = {
     "f_floor_items": (f_floor_items, dict(title="A dropped item and a corpse travel with the platform")),
     "f_admin_pause": (f_admin_pause, dict(title="An admin-paused team is not docked until the pause lifts")),
     "f_two_docked": (f_two_docked, dict(title="Space Age: two teams docked at once, frozen each on its own", dlc=True)),
-    "f_upgrade": (f_upgrade, dict(title="Space Age: a 0.9.1 save is updated, one base docked and one on its world", dlc=True, rev="HEAD")),
+    "f_upgrade": (f_upgrade, dict(title="Space Age: a 0.9.1 save is updated, one base docked and one on its world", dlc=True, rev="v0.9.1")),
     "f_same_world": (f_same_world, dict(title="A dock under the offline rule is a pause: the same world, as it was left")),
     "f_dock_twice": (f_dock_twice, dict(title="Dock and return twice on one world; a manual warp ends it")),
     "f_hold_planets": (f_hold_planets, dict(title="Space Age: dock and return on Vulcanus, Fulgora, Gleba and Aquilo", dlc=True)),
