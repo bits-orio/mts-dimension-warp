@@ -683,6 +683,7 @@ local WARP_GENERATOR_MINUTES = {
     ["warp-generator-6"]   = 65,
     ["warp-generator-6-5"] = 70,
 }
+dw.warp.FIRST_GENERATOR_MINUTES = WARP_GENERATOR_MINUTES["warp-generator-1"]
 
 local function warp_generator_research(event)
     local tech = event.research

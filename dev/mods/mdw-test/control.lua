@@ -10,12 +10,13 @@
 -- final fixes. A planet that lacks the control still holds an earlier Nauvis:
 -- with Alien Biomes that meant warp worlds with no trees, rocks or ground cover.
 --
--- It also runs the mod's in-engine self-tests of the platform's pollution
--- (scripts/selftest.lua, the "mdw-selftest" remote interface) and reports each
--- as a check. The other self-tests want a server with a claimed team and are
--- run over RCON.
+-- It also runs the mod's in-engine self-tests that need no team: the platform's
+-- pollution and the card under the Bonuses window (scripts/selftest.lua, the
+-- "mdw-selftest" remote interface), each reported as a check. The other
+-- self-tests want a server with a claimed team and are run over RCON.
 local MARK = "mdw-test-late-control"
 local TEAM_COPY = "^mts%-neo%-nauvis%-%d+$"
+local SELFTESTS = {"^pollute", "^bonus"}
 local failures = 0
 
 local function check(name, ok, why)
@@ -55,9 +56,11 @@ local function run_selftests()
         check("selftest-interface", false, "the mdw-selftest remote interface is missing")
         return
     end
-    local report = remote.call("mdw-selftest", "run", "^pollute")
-    for verdict, name, detail in report:gmatch("%[(%u+)%]%s+(%S+)%s*([^\n]*)") do
-        check("selftest-" .. name, verdict == "PASS", detail)
+    for _, only in ipairs(SELFTESTS) do
+        local report = remote.call("mdw-selftest", "run", only)
+        for verdict, name, detail in report:gmatch("%[(%u+)%]%s+(%S+)%s*([^\n]*)") do
+            check("selftest-" .. name, verdict == "PASS", detail)
+        end
     end
 end
 

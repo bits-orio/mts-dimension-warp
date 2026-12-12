@@ -1652,8 +1652,53 @@ def f_rest(sc):
     resume_here(sc, c, team, tag="rest-two")
 
 
+# ---------------------------------------------------------------------------------------------
+# What research gives by script is listed under the game's Bonuses window
+BONUSES_BUTTON = (1131, 75)     # second in the row of buttons over the minimap, in the rig's window at its interface scale
+
+
+def bonus_card(sc, player="alice"):
+    """The card under the game's Bonuses window (scripts/bonus_card.lua) as the player has it:
+    {open, card, lines}, each line as "key name-or-number number number"."""
+    return sc.s.js(f'''local p = game.get_player("{player}") local card = p.gui.relative.dw_bonus_card local lines = {{}}
+        for _, c in ipairs(card and card.cards.children or {{}}) do
+            for _, e in ipairs(c.lines.children) do
+                local cap = e.caption
+                local name = type(cap[2]) == "table" and cap[2][1] or cap[2]
+                lines[#lines + 1] = table.concat({{cap[1], tostring(name), tostring(cap[3]), tostring(cap[4])}}, " ")
+            end
+        end
+        return {{open = p.opened_gui_type == defines.gui_type.bonus, card = card ~= nil, lines = lines}}''')
+
+
+def f_bonus(sc):
+    """The time on each world and the platform sizes a team has researched are listed on a card under the game's
+    Bonuses window, which has no entry of its own for them. Opened with the game's button in a real client; the
+    card follows a research that finishes while the window is open."""
+    c, team = setup_team(sc, None)                      # warp generator 1 and warp platform size 1
+    sc.research(team, "physical-projectile-damage-1")   # the game keeps its window locked until a bonus of its own
+    time.sleep(1)
+    sc.check("no-card-before-the-window-opens", bonus_card(sc)["card"] is False, json.dumps(bonus_card(sc)))
+    c.click(*BONUSES_BUTTON); time.sleep(1.5)
+    b1 = bonus_card(sc)
+    sc.check("the-bonuses-window-opens", b1["open"] is True, json.dumps(b1))
+    sc.check("the-card-lists-the-time-and-the-platform", b1["lines"] == [
+        "dw-gui.bonus-time 15 nil nil", "dw-gui.bonus-platform dw-gui.bonus-warp-platform 22 22"], json.dumps(b1["lines"]))
+    c.shot(os.path.join(scn.RESULTS, f"{sc.name}-first.png"))
+
+    sc.research(team, "warp-generator-1-5", "warp-generator-2", "factory-platform")
+    time.sleep(1.5)
+    b2 = bonus_card(sc)
+    sc.check("the-open-card-follows-a-research", b2["open"] is True and b2["lines"] == [
+        "dw-gui.bonus-time 25 nil nil", "dw-gui.bonus-time-research 10 nil nil",
+        "dw-gui.bonus-platform dw-gui.bonus-warp-platform 22 22",
+        "dw-gui.bonus-platform space-location-name.produstia 20 20"], json.dumps(b2))
+    sc.check("the-card-agrees-with-the-warp-timer", sc.s.state(team)["timer"]["base"] == 25 * 60, f'timer base {sc.s.state(team)["timer"]["base"]} s')
+    c.shot(os.path.join(scn.RESULTS, f"{sc.name}-researched.png"))
+
+
 SCENARIOS = {
-    "f_autodock": (f_autodock, dict(title="Default rule: dock a minute after the last member logs off")),
+    "f_autodock":(f_autodock, dict(title="Default rule: dock a minute after the last member logs off")),
     "f_stay": (f_stay, dict(title="Rule 'stay': on the world until the timer runs out")),
     "f_pregen": (f_pregen, dict(title="No warp generator: not docked early; the grace ends by starting the clock")),
     "f_stowaway": (f_stowaway, dict(title="Biters on the platform do not reach the dock")),
@@ -1678,6 +1723,7 @@ SCENARIOS = {
     "f_attack_beat": (f_attack_beat, dict(title="A pause never brings a forced attack forward")),
     "f_rest": (f_rest, dict(title="Docking on request: vote, wait, pause with the members online, land back")),
     "f_pressure": (f_pressure, dict(title="Pollution pressure: a pause keeps it, a warp starts it over")),
+    "f_bonus": (f_bonus, dict(title="Research that works by script is listed under the game's Bonuses window")),
     "f_perf_dock": (f_perf_dock, dict(title="Cost of a dock and a landing next to a normal warp, three platform sizes")),
     "f_locale_pl": (lambda sc: f_locale(sc, "pl"), dict(title="The new texts in Polish, asked of a Polish client")),
     "f_locale_ru": (lambda sc: f_locale(sc, "ru"), dict(title="The new texts in Russian, asked of a Russian client")),

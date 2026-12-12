@@ -125,6 +125,41 @@ local function t_pollute_slow_start()
         total[40], total[300], pressure, tostring(ctx.pollution))
 end
 
+-- The card under the game's Bonuses window (scripts/bonus_card.lua): one line
+-- for each thing the team's research gave by script, and nothing for a team
+-- that has researched none of it.
+local function card_text(cards)
+    local parts = {}
+    for _, card in ipairs(cards) do
+        for _, line in ipairs(card.lines) do
+            local name = type(line[2]) == "table" and line[2][1] or line[2]
+            parts[#parts + 1] = table.concat({line[1], tostring(name), tostring(line[3]), tostring(line[4])}, " ")
+        end
+    end
+    return table.concat(parts, " | ")
+end
+
+local function t_bonus_card_lists_research()
+    local sizes = dw.platform_size
+    local fresh = {
+        timer = {active = false, base = 15 * 60},
+        platform = {warp = {size = sizes.warp[1]}, factory = {size = 0}, mining = {size = {x = 0, y = 0}}, power = {size = 0}},
+    }
+    local grown = {
+        timer = {active = true, base = 25 * 60},
+        platform = {warp = {size = sizes.warp[3]}, factory = {size = sizes.factory[2]}, mining = {size = sizes.mining[1]}, power = {size = 0}},
+    }
+    local stabilized = {timer = {active = true, base = -1}, platform = fresh.platform}
+    local expected = "dw-gui.bonus-time 25 nil nil | dw-gui.bonus-time-research 10 nil nil"
+        .. " | dw-gui.bonus-platform dw-gui.bonus-warp-platform 36 36"
+        .. " | dw-gui.bonus-platform space-location-name.produstia 36 36"
+        .. " | dw-gui.bonus-platform space-location-name.smeltus 20 16"
+    local got = card_text(dw.bonus_card.cards(grown))
+    local ok = got == expected and #dw.bonus_card.cards(fresh) == 0 and #dw.bonus_card.cards(stabilized) == 0
+    return ok, string.format("grown team: %s; fresh team: %d cards; stabilized: %d cards",
+        got, #dw.bonus_card.cards(fresh), #dw.bonus_card.cards(stabilized))
+end
+
 -- BUG 2a: retiring a previous surface MTS no longer owns must still remove it
 -- (fallback delete), not silently leak it. We assert the returned status.
 local function t_retire_fallback_on_unowned()
@@ -186,6 +221,7 @@ local TESTS = {
     { "pollute_no_surface_no_crash", t_pollute_no_surface_no_crash },
     { "pollute_runs_when_active",    t_pollute_runs_when_active },
     { "pollute_slow_start",          t_pollute_slow_start },
+    { "bonus_card_lists_research",   t_bonus_card_lists_research },
     { "retire_fallback_on_unowned",  t_retire_fallback_on_unowned },
     { "cleanup_orphan_keeps_kept",   t_cleanup_orphan_keeps_referenced },
     { "disband_sweeps_surface",      t_disband_sweeps_surface },
@@ -199,8 +235,8 @@ local function run_one(name, fn)
 end
 
 --- Runs the self-tests and returns the report. only: a Lua pattern, to run just
---- the tests whose name matches it (dev/run-tests.sh runs "^pollute": those need
---- no team, where the others want a server with one claimed).
+--- the tests whose name matches it (dev/run-tests.sh runs "^pollute" and
+--- "^bonus": those need no team, where the others want a server with one claimed).
 function dw.run_selftest(only)
     local lines = { "=== MDW selftest ===" }
     local passed, ran = 0, 0

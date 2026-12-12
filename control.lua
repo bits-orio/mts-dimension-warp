@@ -194,6 +194,9 @@ require "scripts.entities.rocket_silo"
 require "scripts.entities.logistics"
 require "scripts.entities.dimension-crane"
 
+-- After every module that applies a research: the card reads what they set.
+require "scripts.bonus_card"
+
 require "compatibility.picker-dollies"
 
 -- Admin-only /mdw-* console commands to speedrun the warp flow while testing.
