@@ -421,7 +421,7 @@ local function warp_timer(force_name, ctx)
 
                     -- reset evolution based on warp number (per-team surface)
                     dw.set_warp_evolution_factor(force_name, ctx)
-                    ctx.pollution = 1
+                    dw.restart_pollution(ctx)
                     dw.gui.update_manual_warp_button()
 
                     -- once everything's done, force recreate the tiles in platforms (because some explosions may break some.)
@@ -544,7 +544,7 @@ local function warp_out_of_dock(force_name, ctx)
     if not prepare_warp_to_next_surface(force_name, ctx, target) then return false end
     reset_timer_vote(ctx)
     dw.set_warp_evolution_factor(force_name, ctx)
-    ctx.pollution = 1
+    dw.restart_pollution(ctx)
     return true
 end
 

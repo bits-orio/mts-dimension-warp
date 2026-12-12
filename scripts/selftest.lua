@@ -10,6 +10,9 @@
 --
 --   /sc rcon.print(remote.call("mdw-selftest", "run"))
 --
+-- dev/run-tests.sh runs the pollution tests through dev/mods/mdw-test, which
+-- calls run("^pollute").
+--
 -- Every test is SYNCHRONOUS: it asserts on return values and pollution deltas,
 -- not on async surface deletion completing, so a single command yields a
 -- deterministic PASS/FAIL report. Test surfaces use tick-unique names so repeat
@@ -100,6 +103,28 @@ local function t_pollute_runs_when_active()
         string.format("active pollute before=%.0f after=%.0f (expect after>before)", before, after)
 end
 
+-- The platform's own pollution on a fresh world (scripts/enemies.lua): next to
+-- nothing in the first two minutes, about 24,700 over a 15 minute stay at the
+-- default setting, and dw.restart_pollution starts it over. The amounts are per
+-- unit of the host's setting, so the test holds on any server.
+local function t_pollute_slow_start()
+    local s = make_surface("slow")
+    local ctx = fake_ctx(s, false)
+    dw.restart_pollution(ctx)
+    local setting = settings.global['dw-helper-pollution-multiplier'].value
+    local total = {}
+    for pulse = 1, 300 do                      -- one pulse every 3 seconds
+        dw.pollute("team-selftest", ctx)
+        if pulse == 40 or pulse == 300 then total[pulse] = s.get_total_pollution() / setting end
+    end
+    game.delete_surface(s)
+    local pressure = ctx.pollution
+    dw.restart_pollution(ctx)
+    local ok = total[40] < 150 and math.abs(total[300] - 24742) < 250 and ctx.pollution == 1 and ctx.pollution_pulses == 0
+    return ok, string.format("2 min total=%.0f (expect under 150), 15 min total=%.0f (expect 24742), pressure %.0f -> %s after restart",
+        total[40], total[300], pressure, tostring(ctx.pollution))
+end
+
 -- BUG 2a: retiring a previous surface MTS no longer owns must still remove it
 -- (fallback delete), not silently leak it. We assert the returned status.
 local function t_retire_fallback_on_unowned()
@@ -160,30 +185,40 @@ local TESTS = {
     { "pollute_skips_docked",        t_pollute_skips_docked },
     { "pollute_no_surface_no_crash", t_pollute_no_surface_no_crash },
     { "pollute_runs_when_active",    t_pollute_runs_when_active },
+    { "pollute_slow_start",          t_pollute_slow_start },
     { "retire_fallback_on_unowned",  t_retire_fallback_on_unowned },
     { "cleanup_orphan_keeps_kept",   t_cleanup_orphan_keeps_referenced },
     { "disband_sweeps_surface",      t_disband_sweeps_surface },
 }
 
-function dw.run_selftest()
+local function run_one(name, fn)
+    local pok, tok, detail = pcall(fn)
+    local pass = pok and tok and true or false
+    local msg = pok and tostring(detail) or ("ERROR: " .. tostring(tok))
+    return pass, string.format("[%s] %-30s %s", pass and "PASS" or "FAIL", name, msg)
+end
+
+--- Runs the self-tests and returns the report. only: a Lua pattern, to run just
+--- the tests whose name matches it (dev/run-tests.sh runs "^pollute": those need
+--- no team, where the others want a server with one claimed).
+function dw.run_selftest(only)
     local lines = { "=== MDW selftest ===" }
-    local passed = 0
+    local passed, ran = 0, 0
     for _, t in ipairs(TESTS) do
-        local name, fn = t[1], t[2]
-        local pok, tok, detail = pcall(fn)
-        local pass = pok and tok and true or false
-        local msg
-        if not pok then msg = "ERROR: " .. tostring(tok) else msg = tostring(detail) end
-        if pass then passed = passed + 1 end
-        lines[#lines + 1] = string.format("[%s] %-30s %s", pass and "PASS" or "FAIL", name, msg)
+        if not only or t[1]:find(only) then
+            local pass, line = run_one(t[1], t[2])
+            ran = ran + 1
+            if pass then passed = passed + 1 end
+            lines[#lines + 1] = line
+        end
     end
-    lines[#lines + 1] = string.format("=== %d/%d passed ===", passed, #TESTS)
+    lines[#lines + 1] = string.format("=== %d/%d passed ===", passed, ran)
     return table.concat(lines, "\n")
 end
 
 if not (remote.interfaces["mdw-selftest"]) then
     remote.add_interface("mdw-selftest", {
-        run = function() return dw.run_selftest() end,
+        run = function(only) return dw.run_selftest(only) end,
         -- Integration helper: run the real orphan sweep over storage.teams.
         cleanup_real = function()
             local n, names = dw.cleanup_orphan_dock_surfaces()

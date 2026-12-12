@@ -1520,6 +1520,55 @@ def f_perf_dock(sc):
              f'landing {big.get("landing")} ms against a normal warp of {big.get("normal-warp")} ms')
 
 
+def pressure(sc, team):
+    """The platform's own pollution pressure and the pulses since it started over (scripts/enemies.lua)."""
+    return sc.s.js(f'local t = storage.teams["{team}"] return {{value = t.pollution, pulses = t.pollution_pulses or false}}', "mdw")
+
+
+SEVEN_MINUTES_IN = "t.pollution = 50 t.pollution_pulses = 140"
+
+
+def f_pressure(sc):
+    """The platform's pollution pressure and its slow start: a pause keeps both where they were, a warp starts them
+    over, and so does the landing from a dock that stands for a warp."""
+    c, team = setup_team(sc, "starter")
+    sc.s.lua(f'local t = storage.teams["{team}"] {SEVEN_MINUTES_IN}', "mdw")
+    time.sleep(7)
+    p0 = pressure(sc, team)
+    sc.check("pressure-builds-on-a-world", 141 <= p0["pulses"] <= 145 and p0["value"] > 50, json.dumps(p0))
+
+    # a pause: the dock under the offline rule, and back to the same world
+    c.stop(); time.sleep(1.5)
+    sc.s.lua(f'dw.warp.dock_offline("{team}", storage.teams["{team}"])', "mdw")
+    time.sleep(1)
+    world, p1 = sc.s.state(team), pressure(sc, team)
+    time.sleep(12)
+    p2 = pressure(sc, team)
+    sc.check("a-docked-base-builds-no-pressure", world["docked"] is True and p2 == p1, f"{json.dumps(p1)} -> {json.dumps(p2)} over 12 s in the dock")
+    c, _ = rejoin_and_resume(sc, team, tag="pause")
+    st, p3 = sc.s.state(team), pressure(sc, team)
+    sc.check("a-pause-keeps-the-pressure", st["number"] == world["number"] and p1["pulses"] <= p3["pulses"] <= p1["pulses"] + 6 and p3["value"] >= p1["value"],
+             f"docked with {json.dumps(p1)}, back on warp {st['number']} with {json.dumps(p3)}")
+
+    # a warp: a new world, and the pressure with its slow start begins again
+    sc.s.lua(f'storage.teams["{team}"].timer.warp = 3', "mdw")
+    sc.s.wait(lambda: sc.s.state(team)["number"] == world["number"] + 1, 60, what="the warp")
+    time.sleep(2)
+    p4 = pressure(sc, team)
+    sc.check("a-warp-starts-the-pressure-over", p4["pulses"] <= 3 and p4["value"] < 1.1, json.dumps(p4))
+
+    # a dock that stands for a warp: the timer runs out with nobody online, and Resume lands on the next world
+    sc.s.lua(f'local t = storage.teams["{team}"] {SEVEN_MINUTES_IN} dw.offline.set_rule(t, "stay")', "mdw")
+    c.stop(); time.sleep(1.5)
+    sc.s.lua(f'storage.teams["{team}"].timer.warp = 4', "mdw")
+    wait_docked(sc, team, 40)
+    p5 = pressure(sc, team)
+    c, _ = rejoin_and_resume(sc, team, tag="timer-dock")
+    st, p6 = sc.s.state(team), pressure(sc, team)
+    sc.check("a-dock-that-stands-for-a-warp-starts-it-over", st["number"] == world["number"] + 2 and p6["pulses"] <= 4 and p6["value"] < 1.1,
+             f"docked with {json.dumps(p5)}, landed on warp {st['number']} with {json.dumps(p6)}")
+
+
 SCENARIOS = {
     "f_autodock": (f_autodock, dict(title="Default rule: dock a minute after the last member logs off")),
     "f_stay": (f_stay, dict(title="Rule 'stay': on the world until the timer runs out")),
@@ -1544,6 +1593,7 @@ SCENARIOS = {
     "f_perf_hold": (f_perf_hold, dict(title="Cost of holding a large world")),
     "f_way_up": (f_way_up, dict(title="While docked, the way up from a floor leads to the dock, never to the held world")),
     "f_attack_beat": (f_attack_beat, dict(title="A pause never brings a forced attack forward")),
+    "f_pressure": (f_pressure, dict(title="Pollution pressure: a pause keeps it, a warp starts it over")),
     "f_perf_dock": (f_perf_dock, dict(title="Cost of a dock and a landing next to a normal warp, three platform sizes")),
     "f_locale_pl": (lambda sc: f_locale(sc, "pl"), dict(title="The new texts in Polish, asked of a Polish client")),
     "f_locale_ru": (lambda sc: f_locale(sc, "ru"), dict(title="The new texts in Russian, asked of a Russian client")),

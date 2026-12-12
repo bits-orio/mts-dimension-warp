@@ -138,8 +138,10 @@ local function new_ctx()
             chest_loader_pairs = {gate = {}, surface = {}, factory = {}, mining = {}, power = {}},
         },
 
-        -- accumulated pollution multiplier (grows to spawn biters)
+        -- the platform's own pollution pressure on the current world, and the
+        -- pulses since it started over (scripts/enemies.lua)
         pollution = 1,
+        pollution_pulses = 0,
 
         -- warp gate entity + mobile inventory persistence. gate/gatepole are the
         -- static cluster on the warp surface; mobile_gate is the player-carried

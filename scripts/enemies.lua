@@ -13,9 +13,54 @@ local function team_paused(force_name)
 	return ok and paused
 end
 
---- Remove pollution from a team's platform surfaces and add it to that team's
---- accumulated value, then pollute the warp surface (to trigger bases & cie)
---- based on warptorio original formula, as it was already really good.
+------------------------------------------------------------
+--- The platform's own pollution
+------------------------------------------------------------
+-- A team's pressure (ctx.pollution) starts at 1 on every world and grows with
+-- each pulse by 0.75 * pressure ^ 0.25, warptorio's formula. Two things shape
+-- what a world gets of it:
+--   * a slow start: the growth itself is eased in over the first ten minutes,
+--     next to nothing at first and full speed from minute ten on. A team that
+--     lands, or has just armed its clock, gets quiet minutes to set up, and the
+--     pressure stays about five minutes behind the plain formula for the rest
+--     of the stay;
+--   * half of the pressure is added as pollution, times the host's setting.
+-- At the default setting that is about 25,000 pollution over a 15 minute stay
+-- and 5,000 a minute at its end. The plain formula at full strength gave
+-- 121,000 and 18,000, which wiped a starter base on its first world.
+--
+-- ctx.pollution_pulses counts the pulses since the pressure started over. A
+-- docked or paused team takes no pulse, so a pause keeps both where they were.
+-- A save from before the slow start has no count: it starts at 0, and a world
+-- in progress gets the slow start once, from the update on.
+local PULSE_TICKS = 180
+local SLOW_START_PULSES = 10 * 60 * 60 / PULSE_TICKS   -- ten minutes
+local PLATFORM_SHARE = 0.5
+
+--- The share of its full speed the pressure grows at, by pulses since it
+--- started over: eased from nothing to all of it (smoothstep).
+local function growth_share(pulses)
+	local t = math.min(1, pulses / SLOW_START_PULSES)
+	return t * t * (3 - 2 * t)
+end
+
+--- One pulse of a team's pressure. Returns the pollution it adds to the world.
+local function build_pressure(ctx)
+	ctx.pollution_pulses = (ctx.pollution_pulses or 0) + 1
+	local growth = (ctx.pollution ^ 0.25) * 0.75 * growth_share(ctx.pollution_pulses)
+	-- the cap is about two days on one world away
+	ctx.pollution = math.min(1000000, ctx.pollution + growth)
+	return ctx.pollution * PLATFORM_SHARE * settings.global['dw-helper-pollution-multiplier'].value
+end
+
+--- A new world: the pressure starts over, and its slow start with it.
+function dw.restart_pollution(ctx)
+	ctx.pollution = 1
+	ctx.pollution_pulses = 0
+end
+
+--- Remove pollution from a team's platform surfaces and add it, with the
+--- team's own pressure, to the warp surface (to trigger bases & cie).
 local function pollute(force_name, ctx)
 	-- Pollution (and the enemy pressure it brings) holds off until the warp clock
 	-- is armed (warp-generator-1). Early-game motivation comes from the TECH gate
@@ -55,10 +100,7 @@ local function pollute(force_name, ctx)
 	if ctx.platform.mining.surface then ctx.platform.mining.surface.clear_pollution() end
 	if ctx.platform.power.surface then ctx.platform.power.surface.clear_pollution() end
 
-	--- leave a max, but if we pollute every 3 sec, it's still around 5.2h before we reach the max
-	ctx.pollution = math.min(1000000, ctx.pollution + (ctx.pollution ^ 0.25) * 0.75)
-
-	pollution = pollution + ctx.pollution * settings.global['dw-helper-pollution-multiplier'].value
+	pollution = pollution + build_pressure(ctx)
 	ctx.warp.current.surface.pollute({-1, 0}, pollution, "radio-station")
 end
 
@@ -154,5 +196,5 @@ end
 -- Exposed for the selftest harness (scripts/selftest.lua).
 dw.pollute = pollute
 
-dw.register_team_tick(180, pollute)
+dw.register_team_tick(PULSE_TICKS, pollute)
 dw.register_team_tick(60, forced_attack_turn)
