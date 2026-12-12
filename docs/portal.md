@@ -20,10 +20,11 @@ Playable and in active development, running on public multiplayer servers. The p
 ## Features
 
 - Every team warps on its own clock, never in lockstep with anyone else.
-- Worlds are seeded deterministically: two teams that reach the same planet at the same warp number face the identical world, so nobody wins or loses on the luck of the draw. A host setting restores full randomization for non-competitive play.
+- Worlds are seeded deterministically: two teams that reach the same planet at the same warp number face the identical world, so nobody wins or loses on the luck of the draw.
 - A finish line. Research `stabilize-dimensions` to win. The race is ranked but non-terminal, so the first team to finish stops warping and roams free while everyone else races on.
 - Log off and your base waits in a docking bay, frozen and safe. Its world waits with it, so you come back to the same place and the same fight.
-- Dimensions vary wildly: resource-rich worlds, barren rock, islands, and worlds the biters already ate.
+- Vote to dock for a rest without logging off. The base waits in the docking bay with you in it, and Resume lands it back on the same world.
+- Every warp lands on a fresh world: new terrain, new ore, new neighbours. With Space Age, the planets you discover join the destinations.
 - Per-team factory, mining and power floors your team unlocks and keeps across every warp; deaths respawn you on the safe factory floor.
 - Harvesters strip a world's ore while you are there, and warp gates, linked loaders and a radio station keep the platform running.
 - Warp early by team vote, or ride the timer down.

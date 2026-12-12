@@ -1,4 +1,24 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.9.3
+Date: 11/12/2026
+  Features:
+    - A Dock button in the warp panel, under the Warp button: a rest without logging off. The
+      team votes as for a manual warp, and the base leaves for the docking bay after the wait a
+      manual warp would take at that moment, 10 seconds early on. It is the pause of the
+      offline rule with the members online: the world waits as it is, the warp timer and the
+      pollution stop, and Resume lands the base back on the same spot. A member standing off
+      the platform is taken along.
+  Balancing:
+    - The platform's own pollution starts slowly and adds up to a fifth of what it was. It
+      builds over the first ten minutes on a world, and half of it reaches the world: about
+      25,000 over a 15 minute stay at the default setting, where it was 121,000. The host
+      setting that scales it works as before.
+  Bugfixes:
+    - With Alien Biomes, a warp world has trees, rocks and ground cover again, on Alien
+      Biomes' own ground. Before, every world after the first came out bare. The same holds
+      for any mod that changes how Nauvis generates late in loading. Worlds made after the
+      update have them; the world a team stands on stays as it is until its next warp.
+---------------------------------------------------------------------------------------------------
 Version: 0.9.2
 Date: 09/12/2026
   Major Features:

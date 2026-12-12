@@ -17,9 +17,10 @@ The game underneath this belongs to Anakhon. If you enjoy it, go play the **[ori
 Where Dimension Warp runs one shared warp for everyone, MTS Dimension Warp gives **each team its own**:
 
 - **Its own warp world, on its own clock**, so teams warp independently and never in lockstep.
-- **Fair by determinism.** Two teams that reach the same planet at the same warp number get the *identical* world, so no team wins or loses on the luck of the draw. A host setting restores full randomization.
+- **Fair by determinism.** Two teams that reach the same planet at the same warp number get the *identical* world, so no team wins or loses on the luck of the draw.
 - **A finish line.** Research `stabilize-dimensions` to win. It's a ranked, **non-terminal** race: the first team to finish doesn't end anyone else's game.
 - **Offline safety.** When a team's last member logs off, its base leaves for a safe docking bay after the team's manual warp time (at least a minute) and waits there, frozen. Its world waits too, and resuming lands the base back on it as it was left. Any member can instead keep the base on its world until the warp timer runs out (Team Settings, Dimension Warp); it docks then, and is never dropped into a hostile new world undefended.
+- **A rest without logging off.** The Dock button in the warp panel sends the base to the same docking bay by team vote, with the members online. Its world waits, and Resume lands the base back on it.
 
 It **requires** Multi-Team Support and integrates with it only through the public `mts-v1` API.
 
