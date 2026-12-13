@@ -29,6 +29,14 @@ dw.dock_freeze = {}
 
 local SWEEP_SECONDS = 5
 
+-- How far from the middle of the dock or of a floor an enemy is looked for.
+-- A base stands well inside: the widest floor reaches 76 tiles from its middle
+-- and a harvester's zone 130, and around that is void, which nothing walks on.
+-- Reading every chunk of a floor (over 2,000, nearly all void) made the sweep
+-- of ten docked teams a hitch every second for everybody on the server.
+local REACH = 192
+local BASE_AREA = {{-REACH, -REACH}, {REACH, REACH}}
+
 -- Fuel burners that are not machines of the base: they move, or MTS's pause
 -- already has them.
 local NOT_A_BURNER_MACHINE = {
@@ -44,7 +52,7 @@ local NOT_A_BURNER_MACHINE = {
 local function clear_enemies(ctx)
     local removed = 0
     for _, surface in pairs(dw.team_surfaces(ctx)) do
-        for _, enemy in pairs(surface.find_entities_filtered{force = "enemy"}) do
+        for _, enemy in pairs(surface.find_entities_filtered{area = BASE_AREA, force = "enemy"}) do
             enemy.destroy()
             removed = removed + 1
         end

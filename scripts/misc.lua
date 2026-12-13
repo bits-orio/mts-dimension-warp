@@ -83,6 +83,8 @@ local function check_cheat_bag(event)
     end
 end
 
+local COUNT_SECONDS = 5   -- between two counts of a team's watched items
+
 ---Count items from all chests (non logistic) in a given surface into the team's
 ---watch list. Filters by the team's force so only that team's chests are counted.
 ---@param ctx table the team's warp context (storage.teams[force_name] bundle)
@@ -105,7 +107,9 @@ local function count_chest_items(ctx, force, surface, area)
 end
 
 ---Count all the items a team watches to update its watch GUI.
----Runs once per team via register_team_tick; iterates the surfaces that team owns
+---Every five seconds, each team on its own second (dw.team_turn), and only
+---for a team with somebody online to read the numbers: counting reads every
+---chest on every floor. Iterates the surfaces that team owns
 ---through the dw.surface_owner reverse map. The team's own warp (current) surface
 ---is restricted to the platform area so wild chests off the platform are ignored;
 ---every other team surface (factory/mining/power dimensions) is counted in full.
@@ -113,6 +117,8 @@ end
 ---@param ctx table the team's warp context
 local function count_stored_items(force_name, ctx)
     if not ctx.nauvis_lab_exploded then return end
+    if not dw.team_turn(force_name, COUNT_SECONDS) then return end
+    if not dw.warp.team_online(force_name) then return end
 
     -- init the list (seed prev from the team's previous counts)
     local item_list = {}
@@ -161,4 +167,4 @@ local function count_stored_items(force_name, ctx)
 end
 
 dw.register_event(defines.events.on_player_changed_position, check_cheat_bag)
-dw.register_team_tick(300, count_stored_items)
+dw.register_team_tick(60, count_stored_items)
