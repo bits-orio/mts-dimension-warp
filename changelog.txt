@@ -1,4 +1,22 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.9.5
+Date: 13/12/2026
+  Optimizations:
+    - A warp no longer stops the game for a moment for everybody on the server. Every player's
+      machine works out every team's warp, and a landing asked for about 290 chunks of the new
+      world almost at once, which is slow with a terrain mod such as Alien Biomes. Now only the
+      chunks under the platform are generated as the base lands. On a save with 17 teams the
+      extra work of a warp went from 1.3 seconds to 0.35 on a fast machine.
+    - The sweep that keeps enemies off a docked base, and the count behind the item watch, no
+      longer make a short hitch every second on a server with many docked teams.
+  Changes:
+    - With Platform Radar researched, the surroundings of a new world are charted over the first
+      minute after landing: 3 chunks around the platform are in view at once, and the same 8
+      chunks as before a minute later.
+    - A player who watches another team's base from afar when it docks is told in chat whose
+      docking bay they are looking at, and that their own team and base are not affected.
+    - Needs Multi-Team Support 0.7.21.
+---------------------------------------------------------------------------------------------------
 Version: 0.9.4
 Date: 12/12/2026
   Features:
