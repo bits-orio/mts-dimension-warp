@@ -234,6 +234,20 @@ end
 --       (scripts/world_hold.lua) and resuming lands the base back on it.
 local PAUSES = {offline = true, rest = true}
 
+-- A player of another team who was watching this base from afar has been
+-- carried into the docking bay with it (teleport_platform moves the views
+-- along). The bay is dark and still, and looks like being docked oneself:
+-- they are told whose dock it is.
+local function tell_watchers(force_name, ctx)
+    local dock = ctx.warp.current.surface
+    local ok, label = pcall(remote.call, 'mts-v1', 'get_team_label', force_name)
+    for _, player in pairs(game.connected_players) do
+        if player.surface_index == dock.index and dw.effective_force(player) ~= force_name then
+            player.print({"dw-messages.watching-a-dock", ok and label or force_name})
+        end
+    end
+end
+
 local function depart_to_dock(force_name, ctx, target, reason)
     dw.diag("depart_to_dock[%s]: ENTER deferred_target=%s from=%s",
         force_name, tostring(target), dw.diag_surface(ctx.warp.current.surface))
@@ -282,6 +296,7 @@ local function depart_to_dock(force_name, ctx, target, reason)
     -- spoil clock are dock_freeze's.
     local stowaways = dw.dock_freeze.apply(force_name, ctx)
     dw.offline.note_docked(ctx, reason, stowaways)
+    tell_watchers(force_name, ctx)
 
     dw.diag("depart_to_dock[%s]: DOCKED on %s (deferred target=%s reason=%s held=%s) -- team paused, %d enemies left behind",
         force_name, dw.diag_surface(ctx.warp.current.surface), tostring(target), tostring(reason),
