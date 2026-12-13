@@ -4,7 +4,7 @@ Run them with dev/run-field.sh (names at the bottom, in SCENARIOS)."""
 import json, os, re, sys, time
 import rig, fx, scn
 from scenarios import (setup_team, real, inventory, rejoin_and_resume, enemies_on, dock_quick, press_resume,
-                       join_team, toggle_settings, settings_open, cur, left_the_dock, surfaces)
+                       join_team, toggle_settings, settings_open, cur, left_the_dock, surfaces, spectate)
 
 
 def away(sc, team):
@@ -1008,7 +1008,7 @@ def watched(sc, surface, team):
     return sc.s.js(f"""local s, ctx = game.surfaces["{surface}"], storage.teams["{team}"]
         local id = (ctx.warp.timer_label_ids or {{}})[s.index]
         local label = id and rendering.get_object_by_id(id)
-        return {{radars = s.count_entities_filtered{{name = "mts-passive-radar", force = "{team}"}}, visible = game.forces["{team}"].is_chunk_visible(s, {{0, 0}}),
+        return {{radars = s.count_entities_filtered{{name = {{"mts-passive-radar", "mts-passive-radar-gradual"}}, force = "{team}"}}, visible = game.forces["{team}"].is_chunk_visible(s, {{0, 0}}),
                  label = label and label.text[1] or false}}""", "mdw")
 
 
@@ -1900,6 +1900,124 @@ def f_harvester_dock(sc):
     sc.check("after-a-warp-the-mobile-gate-waits-by-the-warp-gate", g4["set_up"] is False and g4["surface"] == sc.s.state(team)["surface"], json.dumps(g4))
 
 
+# ---- what an arrival asks of every machine on the server ------------------------------------------------------
+
+def arrival(sc, team):
+    """The world the team stands on: how many of its chunks are generated, the hidden radars at the platform's
+    middle, and how far the team's chart reaches (chunk positions)."""
+    return sc.s.js(f'''local ctx = storage.teams["{team}"] local s = ctx.warp.current.surface local force = game.forces["{team}"]
+        local generated = 0
+        for chunk in s.get_chunks() do if s.is_chunk_generated(chunk) then generated = generated + 1 end end
+        local names = {{}}
+        for _, r in pairs(s.find_entities_filtered{{name = {{"mts-passive-radar", "mts-passive-radar-gradual"}}, position = {{0, 0}}, radius = 2}}) do names[#names + 1] = r.name end
+        local factory = ctx.platform.factory.surface
+        local below = {{}}
+        if factory and factory.valid then
+            for _, r in pairs(factory.find_entities_filtered{{name = {{"mts-passive-radar", "mts-passive-radar-gradual"}}}}) do below[#below + 1] = r.name end
+        end
+        return {{surface = s.name, generated = generated, radars = names, factory_radars = below, tick = game.tick,
+                 near = force.is_chunk_charted(s, {{2, -2}}), corner = force.is_chunk_charted(s, {{8, 8}}),
+                 far_side = force.is_chunk_charted(s, {{-8, 7}}), beyond = force.is_chunk_charted(s, {{11, 11}})}}''', "mdw")
+
+
+def f_arrival(sc):
+    """A warp is worked out by the server and by every player's machine, whoever's team it is. On arrival only the
+    chunks under the platform are generated at once, and the top floor's spectate radar reveals its ring over the
+    first minutes, not in one go: the team still gets the same 17 by 17 chunks charted."""
+    c, team = setup_team(sc, "starter")
+    sc.research(team, "platform-radar", "factory-platform")
+    time.sleep(2)
+    a0 = arrival(sc, team)
+    sc.note("home-world", a0)
+    sc.check("the-top-floor-has-the-gradual-radar", a0["radars"] == ["mts-passive-radar-gradual"], json.dumps(a0))
+    sc.check("the-factory-floor-keeps-the-plain-one", a0["factory_radars"] == ["mts-passive-radar"], json.dumps(a0))
+    sc.s.lua(f'storage.teams["{team}"].timer.warp = 4', "mdw")
+    sc.s.wait(lambda: sc.s.state(team)["number"] == 1, 30, every=0.2, what="the warp")
+    a1 = arrival(sc, team)
+    st = sc.s.state(team)
+    sc.note("on-arrival", a1)
+    sc.check("the-new-world-has-one-gradual-radar", a1["surface"] == st["surface"] and a1["radars"] == ["mts-passive-radar-gradual"], json.dumps(a1))
+    sc.check("few-chunks-are-generated-on-arrival", a1["generated"] <= 120,
+             f'{a1["generated"]} chunks generated when the base had just landed (the plain radar asked for 289 at once)')
+    t0, a2 = time.time(), a1
+    while time.time() - t0 < 200 and not (a2["corner"] and a2["far_side"]):
+        time.sleep(5)
+        a2 = arrival(sc, team)
+    took = (a2["tick"] - a1["tick"]) / 60
+    sc.note("ring-charted", dict(a2, seconds=round(took)))
+    c.shot(os.path.join(scn.RESULTS, f"{sc.name}-ring-charted.png"))
+    sc.check("the-whole-ring-is-charted-in-the-first-minutes", a2["corner"] is True and a2["far_side"] is True and a2["near"] is True,
+             f'after {took:.0f} s: {json.dumps(a2)}')
+    sc.check("and-it-took-its-time", took >= 20, f"the ring's far corners were charted {took:.0f} s after landing")
+    sc.check("the-chart-stops-at-the-ring", a2["beyond"] is False, json.dumps(a2))
+    sc.check("a-ring-of-chunks-and-what-the-member-sees-no-more", 289 <= a2["generated"] <= 420, f'{a2["generated"]} chunks generated')
+
+
+# ---- a watcher from another team, when the watched team docks -------------------------------------------------
+
+def watcher(sc, player, own_team):
+    """How things stand for a player who may be watching another team: where the body and the view are, whose
+    team MTS counts them in, whether MDW shows them its dock window, and whether their own team is docked."""
+    return sc.s.js(f'''local p = game.get_player("{player}")
+        local own = storage.teams["{own_team}"]
+        return {{force = p.force.name, controller = p.controller_type, view = p.surface.name, body = p.physical_surface.name,
+                 has_character = p.character ~= nil, effective = remote.call("mts-v1", "get_effective_force", p.index),
+                 dock_window = p.gui.screen.dw_dock_prompt ~= nil, own_docked = own.warp.docked or false,
+                 own_world = own.warp.current.name, own_paused = remote.call("mts-v1", "is_team_paused", "{own_team}"),
+                 own_timer = own.timer.warp, own_active = own.timer.active}}''', "mdw")
+
+
+def stop_spectating(sc, player):
+    """Ends MTS spectating the way its own exit does."""
+    out = sc.s.lua(f"""local ops
+        for k, v in pairs(package.loaded) do if type(k) == "string" and k:find("spectator/ops%.lua$") and type(v) == "table" then ops = v end end
+        if not (ops and ops.exit) then rcon.print("no-handler") return end
+        ops.exit(game.get_player("{player}"))
+        rcon.print("exited")""", "mts")
+    time.sleep(1.5)
+    return out
+
+
+def f_watch_dock(sc):
+    """A member watches another team from afar (MTS spectate) when that team's warp timer runs out with none of
+    its own members online, so its base docks. The watcher's own team and base must be left as they were, and
+    the watcher must get home."""
+    alice, team1 = setup_team(sc, "starter")
+    carol = sc.join("carol")
+    team2 = sc.claim(carol)
+    sc.research(team2, "warp-generator-1", "warp-platform-size-1")
+    time.sleep(1)
+    w0 = watcher(sc, "alice", team1)
+    sc.note("spectate", spectate(sc, "alice", team2))
+    w1 = watcher(sc, "alice", team1)
+    sc.note("watching", w1)
+    sc.check("the-watcher-sees-the-other-team", w1["force"] == "spectator" and w1["view"] != w1["body"] and w1["effective"] == team1, json.dumps(w1))
+    carol.stop()
+    time.sleep(2)
+    sc.s.lua(f'storage.teams["{team2}"].timer.warp = 6', "mdw")
+    d = wait_docked(sc, team2, 60)
+    time.sleep(3)
+    w2 = watcher(sc, "alice", team1)
+    alice.shot(os.path.join(scn.RESULTS, f"{sc.name}-watching-the-dock.png"))
+    sc.note("the-watched-team-docked", {k: d[k] for k in ("surface", "docked", "number", "paused")})
+    sc.note("watcher-after-the-dock", w2)
+    sc.check("the-watchers-team-is-not-docked", w2["own_docked"] is False and w2["own_paused"] is False, json.dumps(w2))
+    sc.check("the-watchers-base-stays-on-its-world", w2["own_world"] == w0["own_world"] and w2["body"] == w0["body"], json.dumps(w2))
+    sc.check("the-watcher-gets-no-dock-window", w2["dock_window"] is False, json.dumps(w2))
+    sc.check("the-watcher-is-still-counted-in-their-own-team", w2["effective"] == team1, json.dumps(w2))
+    time.sleep(8)
+    w3 = watcher(sc, "alice", team1)
+    sc.note("watcher-ten-seconds-later", w3)
+    sc.check("nothing-changes-for-the-watcher-in-the-seconds-after", w3["own_docked"] is False and w3["dock_window"] is False and w3["own_paused"] is False, json.dumps(w3))
+    sc.note("stop", stop_spectating(sc, "alice"))
+    w4 = watcher(sc, "alice", team1)
+    alice.shot(os.path.join(scn.RESULTS, f"{sc.name}-home-again.png"))
+    sc.note("watcher-home-again", w4)
+    sc.check("the-watcher-is-home-on-their-own-force", w4["force"] == team1 and w4["view"] == w4["body"] == w0["body"] and w4["has_character"] is True, json.dumps(w4))
+    sc.check("their-team-runs-on-as-before", w4["own_docked"] is False and w4["own_paused"] is False and w4["own_active"] is True, json.dumps(w4))
+
+
+
 SCENARIOS = {
     "f_autodock":(f_autodock, dict(title="Default rule: dock a minute after the last member logs off")),
     "f_stay": (f_stay, dict(title="Rule 'stay': on the world until the timer runs out")),
@@ -1926,6 +2044,8 @@ SCENARIOS = {
     "f_attack_beat": (f_attack_beat, dict(title="A pause never brings a forced attack forward")),
     "f_rest": (f_rest, dict(title="Docking on request: vote, wait, pause with the members online, land back")),
     "f_pressure": (f_pressure, dict(title="Pollution pressure: a pause keeps it, a warp starts it over")),
+    "f_arrival": (f_arrival, dict(title="An arrival generates the platform's chunks at once and the radar's ring over the first minutes")),
+    "f_watch_dock": (f_watch_dock, dict(title="Watching another team from afar when its warp turns into a dock")),
     "f_bonus": (f_bonus, dict(title="Research that works by script is listed under the game's Bonuses window")),
     "f_harvester_item": (f_harvester_item, dict(title="Calling a harvester home from the mining floor hands over no deploy item")),
     "f_harvester_dock": (f_harvester_dock, dict(title="A pause puts both harvesters and the mobile gate back where they stood")),
