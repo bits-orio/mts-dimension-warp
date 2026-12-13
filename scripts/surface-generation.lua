@@ -189,6 +189,7 @@ local function generate_surface(force_name, ctx, target)
         planet           = tie_planet and planet or nil,
         map_gen_settings = mapgen,
         localised_name   = planet_proto and planet_proto.localised_name,   -- shown by MTS from the first moment
+        spawn_chunk_radius = dw.platforms.chunk_radius(ctx),   -- no more than the platform stands on
     })
     dw.diag("generate_surface force=%s create_team_surface returned %s",
         force_name, tostring(surface_name))
@@ -222,7 +223,7 @@ local function generate_surface(force_name, ctx, target)
     dw.set_surface_owner(surface.index, force_name)
 
     dw.rampant.check_surface_processed(surface)
-    surface.request_to_generate_chunks({x = 0, y = 0}, ctx.platform.warp.size / 32 + 1)
+    surface.request_to_generate_chunks({x = 0, y = 0}, dw.platforms.chunk_radius(ctx))
     surface.force_generate_chunk_requests()
     return true
 end
@@ -276,6 +277,7 @@ local function generate_dock_surface(force_name, ctx)
         planet           = "neo-nauvis",
         map_gen_settings = mapgen,
         localised_name   = {"dw-gui.dock-surface-name"},   -- "Docking bay", not 'mdw-team-1-dock-w0'
+        spawn_chunk_radius = dw.platforms.chunk_radius(ctx),
     })
     local surface = surface_name and game.surfaces[surface_name]
     if not (surface and surface.valid) then
@@ -295,7 +297,7 @@ local function generate_dock_surface(force_name, ctx)
     surface.localised_name = {"dw-gui.dock-surface-name"}   -- for an MTS that does not take the name at creation
 
     dw.set_surface_owner(surface.index, force_name)
-    surface.request_to_generate_chunks({x = 0, y = 0}, ctx.platform.warp.size / 32 + 1)
+    surface.request_to_generate_chunks({x = 0, y = 0}, dw.platforms.chunk_radius(ctx))
     surface.force_generate_chunk_requests()
 
     -- Cold, dim, dead-still cosmic mood, distinct from the active floors (the

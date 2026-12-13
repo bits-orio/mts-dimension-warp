@@ -142,15 +142,22 @@ local function start_entities(surface, force_name, held)
 end
 
 -- The platform took its spectate radar along. One in its place keeps the held
--- world in view; it goes again before the platform lands with its own.
-local HOLD_RADAR = "mts-passive-radar"
+-- world in view; it goes again before the platform lands with its own. It is
+-- the top floor's kind (the gradual one); a world held since before that kind
+-- existed still has the plain one.
+local HOLD_RADARS = {"mts-passive-radar-gradual", "mts-passive-radar"}
 
 local function place_radar(force_name, surface)
-    if dw.team_has_platform_radar(force_name) then dw.ensure_floor_radar(force_name, surface, {0, 0}) end
+    if dw.team_has_platform_radar(force_name) then dw.ensure_top_radar(force_name, surface) end
 end
 
 local function remove_radar(force_name, surface)
-    for _, radar in pairs(surface.find_entities_filtered{name = HOLD_RADAR, force = force_name, position = {0, 0}, radius = 2}) do
+    local names = {}
+    for _, name in pairs(HOLD_RADARS) do
+        if prototypes.entity[name] then names[#names + 1] = name end
+    end
+    if not names[1] then return end
+    for _, radar in pairs(surface.find_entities_filtered{name = names, force = force_name, position = {0, 0}, radius = 2}) do
         radar.destroy()
     end
 end
@@ -213,7 +220,7 @@ function dw.world_hold.finish(force_name, ctx, held)
     if held.daytime then surface.daytime = held.daytime end
     surface.freeze_daytime = held.freeze_daytime or false
     guarded("starting the world", force_name, start_entities, surface, force_name, held)
-    if prototypes.entity[HOLD_RADAR] then guarded("removing the radar", force_name, remove_radar, force_name, surface) end
+    guarded("removing the radar", force_name, remove_radar, force_name, surface)
     guarded("naming the world", force_name, show_name, force_name, surface, held.name)
     ctx.warp.time = ctx.warp.time + (game.tick - held.since)
     if held.attack_in then dw.forced_attack.set_ticks_left(ctx, held.attack_in) end

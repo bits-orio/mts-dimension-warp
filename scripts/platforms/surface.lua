@@ -8,6 +8,15 @@ function dw.platforms.travel_area(ctx)
     return math2d.bounding_box.create_from_centre({0, 0}, ctx.platform.warp.size + 2, ctx.platform.warp.size + 2)
 end
 
+-- How many chunks around the origin the platform and its rim stand on. Only
+-- these are generated in the tick the base arrives: generating a chunk of a
+-- planet is slow, and a tick's work is done by the server and by every
+-- player's machine before the game goes on. The rest of a world comes as the
+-- game asks for it, spread over the ticks after.
+function dw.platforms.chunk_radius(ctx)
+    return math.ceil((ctx.platform.warp.size / 2 + 1) / 32)
+end
+
 local STAYS_ON_THE_FLOOR = {["character"] = true, ["item-entity"] = true, ["character-corpse"] = true}
 
 -- v1 CORE port: per-team. Reads ctx.warp.current.surface / ctx.platform.warp.size
@@ -23,7 +32,7 @@ local function update_warp_platform_size(force_name, ctx)
     -- Ensure the platform chunks exist before tiling. At warp #0 adoption the
     -- surface is freshly created and ungenerated; without forcing generation
     -- first, the later terrain chunk-gen would overwrite the warp-platform floor.
-    surface.request_to_generate_chunks({0, 0}, size / 32 + 1)
+    surface.request_to_generate_chunks({0, 0}, dw.platforms.chunk_radius(ctx))
     surface.force_generate_chunk_requests()
     local new_platform_area = math2d.bounding_box.create_from_centre({0, 0}, size - 1)
     local tiles = {}
@@ -388,11 +397,22 @@ end
 -- ensure_passive_radar -- the prototype + placement live in MTS now, so BNM
 -- reuses them. Idempotent per (surface, position): safe to re-call every Arrive.
 -- pcall-guarded -- a radar hiccup must never break a warp. Returns the radar or nil.
-function dw.ensure_floor_radar(force_name, surface, position)
+-- opts goes to MTS as it is ({gradual = true}, see ensure_top_radar).
+function dw.ensure_floor_radar(force_name, surface, position, opts)
     if not (surface and surface.valid) then return nil end
     local ok, radar = pcall(remote.call, "mts-v1", "ensure_passive_radar",
-        force_name, surface, position or {0, 0})
+        force_name, surface, position or {0, 0}, opts)
     return ok and radar or nil
+end
+
+-- The top floor's radar is MTS's gradual kind: 3 chunks around the platform in
+-- view at once, the rest of the same 8 charted over the first minute. The top
+-- floor lands on a new world with every warp, and the plain radar asked for
+-- all 289 chunks of its ring at once: on a server with a terrain mod that was
+-- seconds of generating for every player, at every team's warp. The other
+-- floors are made once and keep the plain radar.
+function dw.ensure_top_radar(force_name, surface)
+    return dw.ensure_floor_radar(force_name, surface, {0, 0}, {gradual = true})
 end
 
 -- True once the team has researched platform-radar -- the gate that turns on
@@ -472,7 +492,7 @@ dw.platform_force_update_entities = function(force_name, ctx)
     -- and must be re-asserted. Idempotent + tech-gated. The dimension floors are
     -- never cloned, so their radars persist and need no post-warp handling.
     if team_has_platform_radar(force_name) then
-        dw.ensure_floor_radar(force_name, surface, {0, 0})
+        dw.ensure_top_radar(force_name, surface)
     end
 end
 
@@ -507,7 +527,7 @@ local function on_technology_research_finished(event)
     -- The top floor is re-asserted each warp in platform_force_update_entities
     -- (it is cloned); the dimension floors persist.
     if string.match(tech.name, "platform%-radar") then
-        dw.ensure_floor_radar(force.name, ctx.warp.current.surface, {0, 0})
+        dw.ensure_top_radar(force.name, ctx.warp.current.surface)
         for _, role in ipairs({"factory", "mining", "power"}) do
             dw.ensure_floor_radar(force.name, ctx.platform[role].surface, {0, 0})
         end
@@ -531,7 +551,8 @@ local function migrate_passive_radars()
     for force_name, ctx in pairs(storage.teams) do
         local floors = {}
         local function add(s) if s and s.valid then floors[#floors + 1] = s end end
-        if ctx.warp and ctx.warp.current then add(ctx.warp.current.surface) end
+        local top = ctx.warp and ctx.warp.current and ctx.warp.current.surface
+        add(top)
         if ctx.platform then
             add(ctx.platform.factory and ctx.platform.factory.surface)
             add(ctx.platform.mining  and ctx.platform.mining.surface)
@@ -542,7 +563,12 @@ local function migrate_passive_radars()
             local console = s.find_entity(dw.entities.surface_radio_station.name,
                                           dw.entities.surface_radio_station.position)
             if console and console.valid and not console.disabled_by_script then console.disabled_by_script = true end
-            if has_radar then dw.ensure_floor_radar(force_name, s, {0, 0}) end
+            -- also what moves a top floor from the plain radar to the gradual one
+            if has_radar and s == top then
+                dw.ensure_top_radar(force_name, s)
+            elseif has_radar then
+                dw.ensure_floor_radar(force_name, s, {0, 0})
+            end
         end
     end
 end
